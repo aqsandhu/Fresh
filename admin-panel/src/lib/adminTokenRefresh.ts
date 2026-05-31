@@ -59,3 +59,10 @@ export async function refreshAdminAccessToken(): Promise<string | null> {
 
   return refreshPromise;
 }
+
+/** Return a valid access token, refreshing proactively when near expiry. */
+export async function getValidAdminAccessToken(): Promise<string | null> {
+  const current = localStorage.getItem('admin_token');
+  if (!tokenNeedsRefresh(current)) return current;
+  return refreshAdminAccessToken();
+}
