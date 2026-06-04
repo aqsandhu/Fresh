@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Image, Upload, Info } from 'lucide-react';
+import { Image, Upload, Info, Trash2 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { brandService } from '@/services/brand.service';
@@ -24,13 +24,25 @@ export const BrandLogoSettingsPanel: React.FC<BrandLogoSettingsPanelProps> = ({
 
   const uploadMutation = useMutation({
     mutationFn: (file: File) => brandService.upload(file),
-    onSuccess: () => {
+    onSuccess: ({ message }) => {
       queryClient.invalidateQueries({ queryKey: ['brand-logo'] });
       setPreview(null);
-      toast.success('Brand logo updated across all apps');
+      toast.success(message);
     },
     onError: (err: Error) => {
       toast.error(err.message || 'Failed to upload logo');
+    },
+  });
+
+  const removeMutation = useMutation({
+    mutationFn: () => brandService.remove(),
+    onSuccess: ({ message }) => {
+      queryClient.invalidateQueries({ queryKey: ['brand-logo'] });
+      setPreview(null);
+      toast.success(message);
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || 'Failed to remove logo');
     },
   });
 
@@ -57,7 +69,8 @@ export const BrandLogoSettingsPanel: React.FC<BrandLogoSettingsPanelProps> = ({
           <h3 className="text-lg font-semibold text-gray-900">Brand Logo</h3>
           <p className="text-sm text-gray-500 mt-1">
             Upload a transparent PNG. Stored in Supabase and shown on website, apps,
-            and admin. City admins can preview only.
+            and admin. Replacing a logo deletes the previous file from storage automatically.
+            City admins can preview only.
           </p>
         </div>
       </div>
@@ -69,7 +82,7 @@ export const BrandLogoSettingsPanel: React.FC<BrandLogoSettingsPanelProps> = ({
           <img
             src={displayUrl}
             alt="Fresh Bazar logo"
-            className="max-h-32 max-w-[220px] object-contain"
+            className="h-32 w-auto max-w-none object-contain"
           />
         ) : (
           <div className="text-center text-sm text-gray-500 px-4">
@@ -90,11 +103,36 @@ export const BrandLogoSettingsPanel: React.FC<BrandLogoSettingsPanelProps> = ({
             <Button
               type="button"
               onClick={() => fileRef.current?.click()}
-              disabled={uploadMutation.isPending}
+              disabled={uploadMutation.isPending || removeMutation.isPending}
             >
               <Upload className="w-4 h-4 mr-2" />
-              {uploadMutation.isPending ? 'Uploading…' : 'Upload logo (PNG)'}
+              {uploadMutation.isPending
+                ? 'Uploading…'
+                : storedUrl
+                  ? 'Replace logo (PNG)'
+                  : 'Upload logo (PNG)'}
             </Button>
+            {storedUrl ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="text-red-600 border-red-200 hover:bg-red-50"
+                disabled={uploadMutation.isPending || removeMutation.isPending}
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      'Remove the brand logo from the site and delete the file from storage?'
+                    )
+                  ) {
+                    return;
+                  }
+                  removeMutation.mutate();
+                }}
+              >
+                <Trash2 className="w-4 h-4 mr-2" />
+                {removeMutation.isPending ? 'Removing…' : 'Remove logo'}
+              </Button>
+            ) : null}
             <p className="text-xs text-gray-500">Use a transparent PNG for best results</p>
           </div>
         ) : (
