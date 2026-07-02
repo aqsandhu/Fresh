@@ -1,5 +1,13 @@
 import type { ExpoConfig, ConfigContext } from 'expo/config';
 
+// app.config.ts runs under Node (Expo CLI); Node globals/modules aren't in
+// the React Native tsconfig, so pull them in untyped.
+declare const __dirname: string;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const fs = require('fs');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const path = require('path');
+
 /** Same key as website (Maps JavaScript API + Maps SDK for Android/iOS). */
 function resolveGoogleMapsApiKey(): string {
   return (
@@ -12,6 +20,9 @@ function resolveGoogleMapsApiKey(): string {
 
 export default ({ config }: ConfigContext): ExpoConfig => {
   const googleMapsKey = resolveGoogleMapsApiKey();
+  // Firebase config for push notifications — referenced only when the file
+  // exists so builds keep working before Firebase is set up.
+  const hasGoogleServices = fs.existsSync(path.join(__dirname, 'google-services.json'));
 
   return {
     ...config,
@@ -26,6 +37,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     plugins: [...(config.plugins ?? [])],
     android: {
       ...config.android,
+      ...(hasGoogleServices ? { googleServicesFile: './google-services.json' } : {}),
       config: {
         ...(config.android?.config ?? {}),
         googleMaps: {
