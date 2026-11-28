@@ -22,11 +22,49 @@ import {
   normalizeQuality,
   consumerQualities,
   FRESH_CART_SUBTOTAL_SQL,
+  type ProductQuality,
 } from '../utils/unitPricing';
 import { reservedColumn } from '../utils/systemStock';
 import { hasQualityCatalogColumns } from '../config/productSchema';
 import { hasCatalogV2Columns } from '../config/catalogV2Schema';
 import { loadCartSnapshotFromClient, buildCartResponse } from '../utils/cartResponse';
+import type { PoolClient } from 'pg';
+
+/**
+ * The customer's active cart, locked for this transaction — created if absent.
+ *
+ * One cart writer per customer at a time. Two tabs, a double tap or a network
+ * retry used to run "add" / "sync" side by side: both created a first cart
+ * (5 of 6 → 500 on carts_one_active_per_user) or both rewrote the same lines
+ * (3 of 6 → 500 on cart_items_cart_product_unit_quality_key — Sentry
+ * NODE-EXPRESS-A, production, 21 Nov 2026). The transaction-scoped advisory
+ * lock queues them; the ON CONFLICT also covers GET /cart creating one at the
+ * same moment (it takes no lock).
+ */
+async function lockActiveCart(client: PoolClient, userId: string) {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('cart:' || $1::text, 0))`, [userId]);
+  const select = () =>
+    client.query(
+      `SELECT * FROM carts
+        WHERE user_id = $1 AND status = 'active'
+        ORDER BY created_at DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [userId]
+    );
+  let cart = await select();
+  if (cart.rows.length === 0) {
+    await client.query(
+      `INSERT INTO carts (user_id, status, expires_at)
+       VALUES ($1, 'active', NOW() + INTERVAL '7 days')
+       ON CONFLICT (user_id) WHERE status = 'active' DO NOTHING`,
+      [userId]
+    );
+    cart = await select();
+  }
+  if (cart.rows.length === 0) throw new Error('Could not create or find an active cart');
+  return cart.rows[0];
+}
 import { roundMoney } from '../utils/money';
 import {
   hasCouponsTable,
@@ -175,28 +213,10 @@ export const addToCart = asyncHandler(async (req: Request, res: Response) => {
   const quality = qualityReady ? normalizeQuality(req.body?.quality) : 'A';
 
   const transactionResult = await withTransaction(async (client) => {
-    // Get or create cart
-    // FOR UPDATE: a checkout holds this same lock, so an item can no longer
-    // slip into the cart between the checkout reading its lines and its total.
-    let cartResult = await client.query(
-      `SELECT * FROM carts 
-       WHERE user_id = $1 AND status = 'active'
-       ORDER BY created_at DESC
-       LIMIT 1
-       FOR UPDATE`,
-      [req.user!.id]
-    );
-
-    if (cartResult.rows.length === 0) {
-      cartResult = await client.query(
-        `INSERT INTO carts (user_id, status, expires_at)
-         VALUES ($1, 'active', NOW() + INTERVAL '7 days')
-         RETURNING *`,
-        [req.user!.id]
-      );
-    }
-
-    const cart = cartResult.rows[0];
+    // Get or create the cart, locked. FOR UPDATE: a checkout holds this same
+    // lock, so an item can no longer slip into the cart between the checkout
+    // reading its lines and its total.
+    const cart = await lockActiveCart(client, req.user!.id);
 
     // Get product details — including the unit-specific price overrides
     // so the server is the source of truth for prices (never trust the
@@ -309,33 +329,26 @@ export const syncCart = asyncHandler(async (req: Request, res: Response) => {
   const qualityReady = await hasQualityCatalogColumns();
   const catalogV2Ready = await hasCatalogV2Columns();
 
+  // The same line twice in one sync (two rows that normalise to the same
+  // product + unit + quality) was a 500 on the unique key — add them up.
+  const merged = new Map<string, { product_id: string; quantity: number; unit: string; quality: ProductQuality }>();
+  for (const item of items) {
+    const unit = ['full', 'half_kg', 'quarter_kg', 'half_dozen'].includes(item.unit || '') ? item.unit! : 'full';
+    const quality = qualityReady ? normalizeQuality(item.quality) : 'A';
+    const key = `${item.product_id}|${unit}|${quality}`;
+    const prev = merged.get(key);
+    if (prev) prev.quantity += Number(item.quantity) || 0;
+    else merged.set(key, { product_id: item.product_id, quantity: Number(item.quantity) || 0, unit, quality });
+  }
+
   const transactionResult = await withTransaction(async (client) => {
-    let cartResult = await client.query(
-      `SELECT * FROM carts
-       WHERE user_id = $1 AND status = 'active'
-       ORDER BY created_at DESC
-       LIMIT 1`,
-      [req.user!.id]
-    );
-
-    if (cartResult.rows.length === 0) {
-      cartResult = await client.query(
-        `INSERT INTO carts (user_id, status, expires_at)
-         VALUES ($1, 'active', NOW() + INTERVAL '7 days')
-         RETURNING *`,
-        [req.user!.id]
-      );
-    }
-
-    const cart = cartResult.rows[0];
+    // Locked: two syncs at once (double tap, retry) rewrote the same lines.
+    const cart = await lockActiveCart(client, req.user!.id);
 
     await client.query('DELETE FROM cart_items WHERE cart_id = $1', [cart.id]);
 
-    for (const item of items) {
-      const unit = ['full', 'half_kg', 'quarter_kg', 'half_dozen'].includes(item.unit || '')
-        ? item.unit!
-        : 'full';
-      const quality = qualityReady ? normalizeQuality(item.quality) : 'A';
+    for (const item of merged.values()) {
+      const { unit, quality } = item;
 
       const productResult = await client.query(
         `SELECT id, name_en, price, half_kg_price, quarter_kg_price, half_dozen_price,

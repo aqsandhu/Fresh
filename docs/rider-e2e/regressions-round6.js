@@ -597,6 +597,28 @@ async function run(opts = {}) {
     check('…the shareholder\'s earlier session has ended', (await call('GET', '/shareholder/me', fresh)).status, 401);
   }
 
+  // Sentry NODE-EXPRESS-A (production, 21 Nov): POST /api/cart/sync answered
+  // 500 "duplicate key cart_items_cart_product_unit_quality_key" — two syncs at
+  // once rewrote the same lines; a first cart from two tabs hit
+  // carts_one_active_per_user; the same line twice in one sync collided.
+  {
+    const cartP = await product('R6CartRace', 500);
+    const syncBody = { city_id: city, items: [{ product_id: cartP, quantity: 2, unit: 'full', quality: 'A' }] };
+    const c1 = await makeCustomer();
+    await addToCart(c1, cartP, 1);
+    const syncs = await Promise.all([1, 2, 3, 4, 5, 6].map(() => call('POST', '/cart/sync', c1.token, syncBody)));
+    check('cart sync sent 6 times at once → every one answered, one line (Sentry NODE-EXPRESS-A)',
+      `${syncs.filter((r) => r.status >= 500).length}/${await one(`select count(*)::int from cart_items ci join carts c on c.id = ci.cart_id where c.user_id = $1`, [c1.id])}`, '0/1');
+    const c2 = await makeCustomer();
+    const dup = await call('POST', '/cart/sync', c2.token, { city_id: city, items: [{ product_id: cartP, quantity: 1 }, { product_id: cartP, quantity: 2 }] });
+    check('…the same line twice in one sync is added up, not a 500',
+      `${dup.status}/${await one(`select coalesce(sum(quantity), 0)::int from cart_items ci join carts c on c.id = ci.cart_id where c.user_id = $1`, [c2.id])}`, '200/3');
+    const c3 = await makeCustomer();
+    const adds = await Promise.all([1, 2, 3, 4, 5, 6].map(() => addToCart(c3, cartP, 1)));
+    check('…a new customer\'s first cart from 6 tabs at once → no 500, one cart',
+      `${adds.filter((r) => r.status >= 500).length}/${await one(`select count(*)::int from carts where user_id = $1 and status = 'active'`, [c3.id])}`, '0/1');
+  }
+
   // N2 + N4 (session 10): delivery dates. A customer could book a date a year
   // away (holding stock), an impossible date was a 500, and a restaurant order
   // took a past date, a far date — no date gate at all.
