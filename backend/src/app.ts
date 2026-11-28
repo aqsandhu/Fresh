@@ -10,7 +10,6 @@ import helmet from 'helmet';
 import compression from 'compression';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
-import path from 'path';
 
 // Load environment variables
  dotenv.config();
@@ -351,9 +350,11 @@ app.use(apiRateLimiters);
 // STATIC FILES
 // ============================================================================
 
-// Serve uploaded files
-const uploadDir = process.env.UPLOAD_DIR || 'uploads';
-app.use(`/${uploadDir}`, express.static(path.join(process.cwd(), uploadDir)));
+// No local upload folder is served: every upload goes to Supabase Storage
+// (middleware/upload.ts) and nothing writes to a local "uploads" directory.
+// It used to be served to anyone, unauthenticated — empty today, but any file
+// ever written there would have been public (an April 2026 fix had put it
+// behind sign-in; that branch never reached main).
 
 // ============================================================================
 // HEALTH CHECK ENDPOINT
