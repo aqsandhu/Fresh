@@ -4,8 +4,6 @@ React Native (Expo SDK 54) app for Fresh Bazar delivery riders. Built for one-ha
 outdoor use: large touch targets, a single unmistakable primary action per task, and
 offline-safe duty writes.
 
-> Rebuild status, requirements, gap analysis and the resume guide live in
-> [`REBUILD_LOG.md`](./REBUILD_LOG.md).
 
 ## What the rider can do
 

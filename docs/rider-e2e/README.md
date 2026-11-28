@@ -8,7 +8,7 @@ with ts-node).
 
 Two bash scripts that drive the real backend API against a real PostgreSQL +
 PostGIS database and assert every rider-related rule (admin ↔ rider ↔ customer).
-They were used to verify the 2026-10-31 rider work (see `RIDER_WORK_LOG.md` §6).
+They were used to verify the 2026-10-31 rider work.
 
 ## Run
 ```bash

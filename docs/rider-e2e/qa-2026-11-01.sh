@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 2026-11-01 human-style QA round — regressions for the bugs and the
-# anti-corruption controls (docs/audits/2026-11-01-human-qa-report.md).
+# anti-corruption controls.
 # Needs the backend on :3999 against a fresh DB (run after fixes-2026-10-31.sh),
 # JWT_SECRET exported, curl, jq, psql, node.
 set -u
