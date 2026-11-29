@@ -3,6 +3,7 @@
 import { useEffect } from 'react'
 import Link from 'next/link'
 import SmartImage from '@/components/ui/SmartImage'
+import LayoutMotion from '@/components/ui/LayoutMotion'
 import { useRouter } from 'next/navigation'
 import { m, AnimatePresence } from 'framer-motion'
 import {
@@ -85,123 +86,125 @@ export default function CartPage() {
         <div className="grid lg:grid-cols-3 gap-6 lg:gap-8">
           {/* Cart Items */}
           <div className="lg:col-span-2 space-y-4">
-            <AnimatePresence mode="popLayout">
-              {items.map((item) => {
-                const unit = item.unit || 'full'
-                const quality = item.quality || 'A'
-                const unitSuffix = unitLabelShort(unit)
-                const linePrice = resolveLineUnitPrice(item)
-                const caption = unitPriceCaption(unit)
-                return (
-                  <m.div
-                    key={`${item.product.id}::${unit}::${quality}`}
-                    layout
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, x: -100 }}
-                    className="bg-white rounded-xl p-4 shadow-sm"
-                  >
-                    <div className="flex gap-4">
-                      <Link href={`/product/${item.product.id}`}>
-                        <div className="relative w-20 h-20 sm:w-24 sm:h-24 bg-gray-100 rounded-lg overflow-hidden flex-shrink-0">
-                          <SmartImage
-                            src={item.product?.image}
-                            alt={item.product.name}
-                            fill
-                            className="object-cover"
-                            sizes="96px"
-                            fallback={
-                              <div className="w-full h-full flex items-center justify-center">
-                                <ShoppingCart className="w-8 h-8 text-gray-300" />
-                              </div>
-                            }
-                          />
-                        </div>
-                      </Link>
-
-                      <div className="flex-1 min-w-0">
+            <LayoutMotion>
+              <AnimatePresence mode="popLayout">
+                {items.map((item) => {
+                  const unit = item.unit || 'full'
+                  const quality = item.quality || 'A'
+                  const unitSuffix = unitLabelShort(unit)
+                  const linePrice = resolveLineUnitPrice(item)
+                  const caption = unitPriceCaption(unit)
+                  return (
+                    <m.div
+                      key={`${item.product.id}::${unit}::${quality}`}
+                      layout
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, x: -100 }}
+                      className="bg-white rounded-xl p-4 shadow-sm"
+                    >
+                      <div className="flex gap-4">
                         <Link href={`/product/${item.product.id}`}>
-                          <h3 className="font-semibold text-gray-900 truncate hover:text-primary-600">
-                            {item.product.name}
-                            {unitSuffix && (
-                              <span className="ml-2 text-xs text-primary-700 font-semibold">
-                                ({unitSuffix})
-                              </span>
-                            )}
-                            {quality !== 'A' && (
-                              <span className="ml-2 text-xs text-amber-700 font-semibold">
-                                Quality {quality}
-                              </span>
-                            )}
-                          </h3>
-                        </Link>
-                        <div className="mt-1">
-                          {unit === 'full' ? (
-                            <ProductPrice
-                              price={linePrice}
-                              unit={item.product.unit}
-                              size="sm"
+                          <div className="relative w-20 h-20 sm:w-24 sm:h-24 bg-gray-100 rounded-lg overflow-hidden flex-shrink-0">
+                            <SmartImage
+                              src={item.product?.image}
+                              alt={item.product.name}
+                              fill
+                              className="object-cover"
+                              sizes="96px"
+                              fallback={
+                                <div className="w-full h-full flex items-center justify-center">
+                                  <ShoppingCart className="w-8 h-8 text-gray-300" />
+                                </div>
+                              }
                             />
-                          ) : (
-                            <span className="inline-flex items-baseline gap-1">
-                              <ProductPrice price={linePrice} size="sm" />
-                              {caption && (
-                                <span className="text-[10px] text-primary-700 font-medium">
-                                  {caption}
+                          </div>
+                        </Link>
+
+                        <div className="flex-1 min-w-0">
+                          <Link href={`/product/${item.product.id}`}>
+                            <h3 className="font-semibold text-gray-900 truncate hover:text-primary-600">
+                              {item.product.name}
+                              {unitSuffix && (
+                                <span className="ml-2 text-xs text-primary-700 font-semibold">
+                                  ({unitSuffix})
                                 </span>
                               )}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-between mt-3">
-                          <div className="flex items-center gap-2">
-                            <button
-                              onClick={() =>
-                                updateQuantity(item.product.id, item.quantity - 1, unit, quality)
-                              }
-                              className="w-8 h-8 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200"
-                              aria-label="Decrease quantity"
-                            >
-                              <Minus className="w-4 h-4" />
-                            </button>
-                            <span className="w-8 text-center font-medium">
-                              {item.quantity}
-                            </span>
-                            <button
-                              onClick={() =>
-                                updateQuantity(item.product.id, item.quantity + 1, unit, quality)
-                              }
-                              className="w-8 h-8 flex items-center justify-center rounded-full bg-primary-100 hover:bg-primary-200"
-                              aria-label="Increase quantity"
-                            >
-                              <Plus className="w-4 h-4" />
-                            </button>
+                              {quality !== 'A' && (
+                                <span className="ml-2 text-xs text-amber-700 font-semibold">
+                                  Quality {quality}
+                                </span>
+                              )}
+                            </h3>
+                          </Link>
+                          <div className="mt-1">
+                            {unit === 'full' ? (
+                              <ProductPrice
+                                price={linePrice}
+                                unit={item.product.unit}
+                                size="sm"
+                              />
+                            ) : (
+                              <span className="inline-flex items-baseline gap-1">
+                                <ProductPrice price={linePrice} size="sm" />
+                                {caption && (
+                                  <span className="text-[10px] text-primary-700 font-medium">
+                                    {caption}
+                                  </span>
+                                )}
+                              </span>
+                            )}
                           </div>
 
-                          <button
-                            onClick={() => {
-                              removeItem(item.product.id, unit, quality)
-                              toast.success('Item removed from cart')
-                            }}
-                            className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                            aria-label="Remove item"
-                          >
-                            <Trash2 className="w-5 h-5" />
-                          </button>
+                          <div className="flex items-center justify-between mt-3">
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() =>
+                                  updateQuantity(item.product.id, item.quantity - 1, unit, quality)
+                                }
+                                className="w-8 h-8 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200"
+                                aria-label="Decrease quantity"
+                              >
+                                <Minus className="w-4 h-4" />
+                              </button>
+                              <span className="w-8 text-center font-medium">
+                                {item.quantity}
+                              </span>
+                              <button
+                                onClick={() =>
+                                  updateQuantity(item.product.id, item.quantity + 1, unit, quality)
+                                }
+                                className="w-8 h-8 flex items-center justify-center rounded-full bg-primary-100 hover:bg-primary-200"
+                                aria-label="Increase quantity"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            <button
+                              onClick={() => {
+                                removeItem(item.product.id, unit, quality)
+                                toast.success('Item removed from cart')
+                              }}
+                              className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                              aria-label="Remove item"
+                            >
+                              <Trash2 className="w-5 h-5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="text-right hidden sm:block">
+                          <p className="font-semibold text-gray-900">
+                            {formatPriceShort(linePrice * item.quantity)}
+                          </p>
                         </div>
                       </div>
-
-                      <div className="text-right hidden sm:block">
-                        <p className="font-semibold text-gray-900">
-                          {formatPriceShort(linePrice * item.quantity)}
-                        </p>
-                      </div>
-                    </div>
-                  </m.div>
-                )
-              })}
-            </AnimatePresence>
+                    </m.div>
+                  )
+                })}
+              </AnimatePresence>
+            </LayoutMotion>
 
             <button
               onClick={() => {
