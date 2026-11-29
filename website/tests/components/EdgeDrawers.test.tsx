@@ -5,7 +5,7 @@
 // login / PIN / portal pages. City change is hidden on cart and checkout.
 import React from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 
 jest.mock('framer-motion', () => {
   const R = jest.requireActual('react')
@@ -96,6 +96,50 @@ describe('categories rail (left)', () => {
     act(() => useLeftDrawer.getState().setOpen(true))
     fireEvent.click(await screen.findByText('سبزیاں'))
     expect(useLeftDrawer.getState().open).toBe(false)
+  })
+
+  it('a failed load never leaves the rail empty: each opening retries once (no loop), plus a retry button', async () => {
+    api.categoriesApi.getAll.mockRejectedValue(new Error('server waking up'))
+    wrap(<CategoriesDrawer />)
+    await waitFor(() => expect(api.categoriesApi.getAll).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Open categories' }))
+    // Opening a rail whose load failed retries straight away (a spinner while
+    // it runs) …
+    await waitFor(() => expect(api.categoriesApi.getAll).toHaveBeenCalledTimes(2))
+    // … and when that fails too, says so with a retry button — not an empty rail.
+    expect(await screen.findByText('کیٹیگریز لوڈ نہیں ہو سکیں')).toBeInTheDocument()
+    // The retry failed too — it must not retry again while the rail stays open.
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(api.categoriesApi.getAll).toHaveBeenCalledTimes(2)
+    // Close and open again → one more try.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Open categories' }))
+    await waitFor(() => expect(api.categoriesApi.getAll).toHaveBeenCalledTimes(3))
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    // The server is back: the button loads the categories.
+    api.categoriesApi.getAll.mockResolvedValue([
+      { id: 'k1', slug: 'vegetables', name: 'Vegetables', nameUrdu: 'سبزیاں', image: '/v.png' },
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading categories' }))
+    expect(await screen.findByText('سبزیاں')).toBeInTheDocument()
+    expect(screen.getByText('آج کی ٹوکری')).toBeInTheDocument()
+    expect(screen.queryByText('کیٹیگریز لوڈ نہیں ہو سکیں')).toBeNull()
+    expect(api.categoriesApi.getAll).toHaveBeenCalledTimes(4)
+  })
+
+  it('phone offline: the rail says so instead of opening empty, and fills itself when the connection is back', async () => {
+    act(() => onlineManager.setOnline(false))
+    try {
+      wrap(<CategoriesDrawer />)
+      fireEvent.click(screen.getByRole('button', { name: 'Open categories' }))
+      expect(await screen.findByText('کیٹیگریز لوڈ نہیں ہو سکیں')).toBeInTheDocument()
+      expect(api.categoriesApi.getAll).not.toHaveBeenCalled()
+      act(() => onlineManager.setOnline(true))
+      expect(await screen.findByText('سبزیاں')).toBeInTheDocument()
+      expect(screen.queryByText('کیٹیگریز لوڈ نہیں ہو سکیں')).toBeNull()
+    } finally {
+      act(() => onlineManager.setOnline(true))
+    }
   })
 
   it('not on login / PIN pages, nor before a city is chosen', () => {

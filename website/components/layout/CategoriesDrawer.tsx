@@ -59,11 +59,31 @@ export default function CategoriesDrawer() {
   const reduceMotion = useReducedMotion()
   const touchRef = useRef<{ x: number; y: number; edge: boolean } | null>(null)
 
-  const { data: categories, isLoading } = useQuery({
+  const { data: categories, isLoading, isError, isPaused, refetch } = useQuery({
     queryKey: ['categories', selectedCityId],
     queryFn: () => categoriesApi.getAll(),
     enabled: !!selectedCityId,
   })
+
+  // A failed load (server still waking up, a dropped connection) used to leave
+  // this rail EMPTY until a full page reload: the drawer stays mounted, so
+  // nothing ever asked again. Each opening now retries once (once — a retry
+  // that fails again must not loop while the rail stays open), and the rail
+  // shows a retry button instead of nothing. With the phone offline the query
+  // is "paused" (neither loading nor failed) — same message; it loads by itself
+  // when the connection comes back.
+  const loadFailed = (isError || isPaused) && !categories
+  const retriedThisOpen = useRef(false)
+  useEffect(() => {
+    if (!open) {
+      retriedThisOpen.current = false
+      return
+    }
+    if (isError && !retriedThisOpen.current) {
+      retriedThisOpen.current = true
+      void refetch()
+    }
+  }, [open, isError, refetch])
 
   // Categories + the Today's Basket chip; measured so each icon flies
   // exactly from/into the arrow handle's centre.
@@ -167,6 +187,25 @@ export default function CategoriesDrawer() {
               {isLoading ? (
                 <div className="m-auto">
                   <Loader2 className="h-6 w-6 animate-spin text-white" />
+                </div>
+              ) : loadFailed ? (
+                <div className="m-auto flex flex-col items-center gap-2 text-center">
+                  <p
+                    dir="rtl"
+                    className="font-urdu text-[12px] font-bold leading-5 text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]"
+                  >
+                    کیٹیگریز لوڈ نہیں ہو سکیں
+                  </p>
+                  {/* While a retry runs the query is back to "loading", so the
+                      spinner above replaces this block — no busy state here. */}
+                  <button
+                    type="button"
+                    onClick={() => void refetch()}
+                    aria-label="Retry loading categories"
+                    className="flex min-h-[36px] min-w-[72px] items-center justify-center rounded-full bg-white px-3 font-urdu text-[12px] font-bold text-primary-700 shadow-lg ring-2 ring-white/70 active:scale-95 transition-transform"
+                  >
+                    <span dir="rtl">دوبارہ کوشش</span>
+                  </button>
                 </div>
               ) : !categories || categories.length === 0 ? null : (
                 <ul className="my-auto flex flex-col items-center gap-5">
