@@ -3,7 +3,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { useState } from 'react'
-import { LazyMotion } from 'framer-motion'
+import { LazyMotion, domAnimation } from 'framer-motion'
 import { CityProvider } from '@/context/CityContext'
 import CityGate from '@/components/city/CityGate'
 import FloatingCityButton from '@/components/city/FloatingCityButton'
@@ -13,8 +13,12 @@ import VariableWeightNotice from '@/components/products/VariableWeightNotice'
 import SavedCartSync from '@/components/providers/SavedCartSync'
 import WishlistSync from '@/components/providers/WishlistSync'
 
-// Animation engine on demand (lib/motionFeatures) — not in the first download.
-const loadMotionFeatures = () => import('@/lib/motionFeatures').then((mod) => mod.default)
+// The light animation engine (domAnimation: animate / exit / variants / hover,
+// tap, whileInView), loaded WITH the page. It used to arrive in a separate file
+// after the page: until it did, every `m.*` element sat in its hidden `initial`
+// state — on a slow phone the categories sidebar opened empty, drawers did not
+// slide, product cards appeared late (owner's report, 29 Nov 2026). Still far
+// lighter than the full `motion` package the site loaded before.
 
 export default function AppProviders({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -32,7 +36,7 @@ export default function AppProviders({ children }: { children: React.ReactNode }
   )
 
   return (
-    <LazyMotion features={loadMotionFeatures} strict>
+    <LazyMotion features={domAnimation} strict>
     <QueryClientProvider client={queryClient}>
       <CityProvider>
         <NotificationProvider>
