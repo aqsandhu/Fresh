@@ -28,7 +28,7 @@ import {
 } from 'lucide-react'
 import { useCartStore, useAuthStore } from '@/store/cartStore'
 import { useBasketUi } from '@/store/basketUi'
-import { cn, formatPriceShort, formatProductUnitSuffix } from '@/lib/utils'
+import { cn, formatPriceShort, formatProductUnitSuffix, productHref } from '@/lib/utils'
 import CartDropdown from './CartDropdown'
 import { productsApi, categoriesApi, bannerApi } from '@/lib/api'
 import { useCityContext } from '@/context/CityContext'
@@ -506,7 +506,7 @@ export default function Header() {
                             {searchResults.map((product) => (
                               <Link
                                 key={product.id}
-                                href={`/product/${product.id}`}
+                                href={productHref(product)}
                                 onClick={handleResultClick}
                                 className="flex items-center gap-4 p-3 hover:bg-gray-50 transition-colors"
                               >

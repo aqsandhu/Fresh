@@ -8,7 +8,16 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { useCityContext } from '@/context/CityContext'
 import ProductCard from '@/components/ui/ProductCard'
 import { productsApi, nextProductPage } from '@/lib/api'
+import { mapBackendProduct } from '@/lib/api/shared'
+import type { ApiProductRow } from '@freshbazar/shared-types'
 import { Product } from '@/types'
+
+/** The first batch as the server read it for the default city (first HTML, search engines). */
+export interface FeaturedServerData {
+  cityId: string | null
+  products: ApiProductRow[]
+  meta?: { page?: number; limit?: number; total?: number; totalPages?: number }
+}
 
 /**
  * Featured cards shown per batch. The first batch keeps the category wall
@@ -29,16 +38,24 @@ const itemVariants = {
 }
 
 /** Mirrors customer-app FeaturedProductsSection layout. */
-export default function FeaturedProductsSection() {
+export default function FeaturedProductsSection({ server }: { server?: FeaturedServerData | null }) {
   const { selectedCityId } = useCityContext()
+  // The server's batch stands in until the browser has loaded the list — but
+  // only for the city it was read for (or before a city is known at all).
+  const seedPages = useMemo(() => {
+    if (!server || server.products.length === 0) return undefined
+    if (selectedCityId && server.cityId && selectedCityId !== server.cityId) return undefined
+    return { pages: [{ products: server.products.map(mapBackendProduct), meta: server.meta }], pageParams: [1] }
+  }, [server, selectedCityId])
   // isPending (not isLoading): before the city is known the query is disabled,
   // and "No featured products" used to flash before the real list.
-  const { data, isPending, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
+  const { data, isPending, isPlaceholderData, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ['featured-products', selectedCityId, 'batches', FEATURED_BATCH],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => productsApi.getFeaturedPage(pageParam, FEATURED_BATCH),
     getNextPageParam: (lastPage) => nextProductPage(lastPage.meta),
     enabled: !!selectedCityId,
+    placeholderData: seedPages,
   })
 
   // Flatten the batches; a product whose popularity moved between two clicks
@@ -114,13 +131,13 @@ export default function FeaturedProductsSection() {
                   viewport={{ once: true }}
                   className="min-w-0"
                 >
-                  <ProductCard product={product} priority={index < 4} />
+                  <ProductCard product={product} priority={index < 4} pending={isPlaceholderData} />
                 </m.div>
               ))}
             </div>
 
             {/* Next batch of featured products — sits right above the category wall. */}
-            {hasNextPage && (
+            {hasNextPage && !isPlaceholderData && (
               <div className="mt-6 flex justify-center">
                 <button
                   type="button"

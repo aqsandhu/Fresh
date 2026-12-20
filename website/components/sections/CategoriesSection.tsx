@@ -6,7 +6,16 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Loader2 } from 'lucide-react'
 import { useCityContext } from '@/context/CityContext'
 import { categoriesApi } from '@/lib/api'
+import { mapBackendCategory } from '@/lib/api/shared'
+import type { ApiCategoryRow } from '@freshbazar/shared-types'
 import SmartImage from '@/components/ui/SmartImage'
+import { useMemo } from 'react'
+
+/** The categories as the server read them for the default city (first HTML, search engines). */
+export interface CategoriesServerData {
+  cityId: string | null
+  categories: ApiCategoryRow[]
+}
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -35,12 +44,18 @@ function TileFallback({ initial }: { initial: string }) {
 }
 
 /** Image-tile category wall shown right after the featured products. */
-export default function CategoriesSection() {
+export default function CategoriesSection({ server }: { server?: CategoriesServerData | null }) {
   const { selectedCityId } = useCityContext()
+  const seed = useMemo(() => {
+    if (!server || server.categories.length === 0) return undefined
+    if (selectedCityId && server.cityId && selectedCityId !== server.cityId) return undefined
+    return server.categories.map(mapBackendCategory)
+  }, [server, selectedCityId])
   const { data: categories, isLoading } = useQuery({
     queryKey: ['categories', selectedCityId],
     queryFn: () => categoriesApi.getAll(),
     enabled: !!selectedCityId,
+    placeholderData: seed,
   })
 
   if (!isLoading && (!categories || categories.length === 0)) return null

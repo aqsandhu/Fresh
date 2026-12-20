@@ -29,7 +29,7 @@ jest.mock('@/lib/api', () => ({
   productsApi: { getById: jest.fn(), getBySlug: jest.fn(), getAll: jest.fn() },
 }))
 
-import ProductDetailPage from '@/app/(shop)/product/[id]/page'
+import ProductDetailPage from '@/app/(shop)/product/[id]/ProductDetailClient'
 import { useWishlistStore } from '@/store/wishlistStore'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -57,8 +57,8 @@ beforeEach(() => {
   apiMod.default.get.mockResolvedValue({ data: { data: { free_delivery_threshold: '800' } } })
 })
 
-const renderPage = () =>
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ProductDetailPage /></QueryClientProvider>)
+const renderPage = (serverRow?: Record<string, unknown>) =>
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ProductDetailPage serverRow={serverRow as never} /></QueryClientProvider>)
 
 describe('product page', () => {
   it('loads by id (a slug loads by slug), shows related products but not itself', async () => {
@@ -117,6 +117,51 @@ describe('product page', () => {
     mockCart.items = [{ product: aloo, quantity: 1, unit: 'full', quality: 'A' }]
     renderPage()
     expect(await screen.findByRole('button', { name: /Added to Cart/ })).toBeInTheDocument()
+  })
+
+  // SEO (Dec 2026): the server hands the page the product it read, so the first
+  // HTML already carries the name and price instead of a spinner.
+  describe('with the product read by the server', () => {
+    const serverRow = {
+      id: aloo.id, slug: 'aloo', name_en: 'Aloo', name_ur: 'آلو', price: '90.00', unit_type: 'kg',
+      category_id: 'veg', category_slug: 'vegetables', category_name: 'Vegetables', stock_quantity: '10.000',
+    }
+
+    it('shows it at once — no spinner — with the category by its name', () => {
+      apiMod.productsApi.getById.mockReturnValue(new Promise(() => undefined)) // browser copy still loading
+      renderPage(serverRow)
+      expect(screen.getByRole('heading', { name: 'Aloo' })).toBeInTheDocument()
+      expect(screen.getByText('Vegetables').closest('a')).toHaveAttribute('href', '/category/vegetables')
+    })
+
+    it("nothing goes in the cart until this city's own price has loaded", async () => {
+      let finish: (p: typeof aloo) => void = () => undefined
+      apiMod.productsApi.getById.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+      renderPage(serverRow)
+      const add = screen.getByRole('button', { name: /Add to Cart/ })
+      expect(add).toBeDisabled()
+      fireEvent.click(add)
+      expect(mockAddItem).not.toHaveBeenCalled()
+      await act(async () => { finish(aloo) })
+      await waitFor(() => expect(screen.getByRole('button', { name: /Add to Cart/ })).toBeEnabled())
+      fireEvent.click(screen.getByRole('button', { name: /Add to Cart/ }))
+      expect(mockAddItem).toHaveBeenCalledWith(aloo, 1, 'full', 'A')
+    })
+
+    it('not sold in this city → "Product not found", the server copy does not linger', async () => {
+      apiMod.productsApi.getById.mockRejectedValue(new Error('404'))
+      renderPage(serverRow)
+      expect(await screen.findByText('Product not found.')).toBeInTheDocument()
+    })
+  })
+
+  it('a slug address still marks the wishlist by the product id', async () => {
+    mockParams.id = 'aloo-fresh'
+    useWishlistStore.setState({ ids: [aloo.id] })
+    renderPage()
+    await screen.findByRole('heading', { name: 'Aloo' })
+    expect(screen.getByLabelText('Wishlist')).toHaveAttribute('aria-pressed', 'true')
+    act(() => useWishlistStore.setState({ ids: [] }))
   })
 
   it('back goes back', async () => {

@@ -10,6 +10,7 @@ import { afterFailedRefresh } from '@/lib/sessionExpiry'
 import { usesHttpOnlyCookies } from '@/lib/authConfig'
 import { clearTokens, getAccessToken } from '@/lib/secureTokens'
 import { ABSOLUTE_API_URL, getApiBaseUrl } from '@/lib/apiBase'
+import { PRODUCTS_PAGE_SIZE } from './pageSize'
 
 export function redirectToLogin() {
   clearTokens()
@@ -174,6 +175,8 @@ export function mapBackendProduct(raw: ApiProductRow): Product {
     (consumerEnabledC && priceC != null && stockC > 0)
   return {
     id: raw.id,
+    // Readable address segment (/product/aloo); absent on very old payloads.
+    slug: raw.slug || undefined,
     name: raw.name_en || raw.nameEn || '',
     nameUrdu: raw.name_ur || raw.nameUr || '',
     description: raw.description_en || raw.descriptionEn || raw.short_description || '',
@@ -181,6 +184,7 @@ export function mapBackendProduct(raw: ApiProductRow): Product {
     compareAtPrice: compareAt > price ? compareAt : undefined,
     unit: (raw.unit_type || raw.unitType || 'kg') as UnitType,
     category: raw.category_slug || raw.categorySlug || raw.category_id || raw.categoryId || '',
+    categoryName: raw.category_name || undefined,
     image: resolveImageUrl(raw.primary_image || raw.primaryImage || raw.image_url || raw.imageUrl),
     stock: stockA,
     inStock: hasStock,
@@ -235,7 +239,7 @@ export function mapBackendCategory(raw: ApiCategoryRow): Category {
 // ============================================================================
 
 /** Page size for product listings — below the backend's 100-per-page cap. */
-export const PRODUCTS_PAGE_SIZE = 48
+export { PRODUCTS_PAGE_SIZE }
 
 /** `getNextPageParam` helper for product listings (backend `meta` → next page or undefined). */
 export function nextProductPage(meta: { page?: number | string; totalPages?: number | string; total?: number | string; limit?: number | string } | undefined): number | undefined {

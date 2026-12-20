@@ -20,6 +20,7 @@ import {
   type StoredCity,
 } from '@/lib/cityStorage'
 import { useCartStore } from '@/store/cartStore'
+import { useHydrated } from '@/lib/useHydrated'
 
 export interface ServiceCity {
   id: string
@@ -35,6 +36,12 @@ interface CityContextValue {
   isReady: boolean
   setCity: (city: ServiceCity | StoredCity) => void
   reloadCities: () => Promise<ServiceCity[]>
+  /**
+   * The city the server built the page's first HTML for (the first service
+   * city — what a first-time visitor and every search engine is shown). Null
+   * when the server could not read the city list.
+   */
+  serverCity: StoredCity | null
 }
 
 const CityContext = createContext<CityContextValue | undefined>(undefined)
@@ -54,13 +61,31 @@ async function fetchCities(): Promise<ServiceCity[]> {
   }
 }
 
-export function CityProvider({ children }: { children: ReactNode }) {
+export function CityProvider({ children, initialCities }: { children: ReactNode; initialCities?: ServiceCity[] }) {
   const router = useRouter()
   const pathname = usePathname()
   const queryClient = useQueryClient()
   const switchCartCity = useCartStore((s) => s.switchCity)
 
-  const [cities, setCities] = useState<ServiceCity[]>([])
+  // The list the server already read while building the page (may be a few
+  // minutes old). With it the browser knows the city at once instead of
+  // waiting for a request; the fresh list is still loaded right after.
+  const [serverCities] = useState<ServiceCity[]>(() => (Array.isArray(initialCities) ? initialCities : []))
+  const serverCity = useMemo<StoredCity | null>(
+    () => (serverCities[0] ? { id: serverCities[0].id, name: serverCities[0].name, province: serverCities[0].province } : null),
+    [serverCities]
+  )
+  // A first-time visitor has no city yet. The shop pages load their lists as
+  // soon as they appear (before this provider's own effect runs), so the
+  // default city is remembered right here, on the first paint in the browser —
+  // otherwise those first requests would go out without a city.
+  useState(() => {
+    if (typeof window === 'undefined' || !serverCities[0] || getStoredCity()?.id) return null
+    persistCity({ id: serverCities[0].id, name: serverCities[0].name, province: serverCities[0].province })
+    return null
+  })
+
+  const [cities, setCities] = useState<ServiceCity[]>(serverCities)
   const [isLoading, setIsLoading] = useState(true)
   const [isReady, setIsReady] = useState(false)
   const [selectedCity, setSelectedCityState] = useState<StoredCity | null>(null)
@@ -80,7 +105,8 @@ export function CityProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    reloadCities().then((list) => {
+    // Choose the customer's city from a list of served cities.
+    const settle = (list: ServiceCity[]) => {
       const stored = getStoredCity()
       // A remembered city the office has since switched off (no longer in the
       // loaded list) is dropped — it showed an empty shop and checkout failed
@@ -107,8 +133,24 @@ export function CityProvider({ children }: { children: ReactNode }) {
         switchCartCity(def.id)
       }
       setIsReady(true)
-    })
-  }, [reloadCities, switchCartCity])
+    }
+
+    if (serverCities.length > 0) {
+      // Known from the server: ready at once. The fresh list follows; if the
+      // office has switched the chosen city off meanwhile, move to an active one.
+      settle(serverCities)
+      reloadCities().then((fresh) => {
+        const current = getStoredCity()
+        if (fresh.length > 0 && current?.id && !fresh.some((c) => c.id === current.id)) {
+          settle(fresh)
+          // Lists already loaded for the city that is gone must be read again.
+          queryClient.invalidateQueries()
+        }
+      })
+    } else {
+      reloadCities().then(settle)
+    }
+  }, [reloadCities, switchCartCity, serverCities, queryClient])
 
   const setCity = useCallback(
     (city: ServiceCity | StoredCity) => {
@@ -137,8 +179,9 @@ export function CityProvider({ children }: { children: ReactNode }) {
       isReady,
       setCity,
       reloadCities,
+      serverCity,
     }),
-    [cities, selectedCity, isLoading, isReady, setCity, reloadCities]
+    [cities, selectedCity, isLoading, isReady, setCity, reloadCities, serverCity]
   )
 
   return <CityContext.Provider value={value}>{children}</CityContext.Provider>
@@ -149,10 +192,26 @@ export function useCityContext(): CityContextValue {
   if (!ctx) {
     throw new Error('useCityContext must be used within CityProvider')
   }
+  // While React is attaching to server-built HTML, a component must describe
+  // the same city the server used (its first paint has to match that HTML
+  // exactly); straight after, it gets the customer's own city.
+  const hydrated = useHydrated()
+  if (hydrated || !ctx.serverCity) return ctx
+  return { ...ctx, selectedCity: ctx.serverCity, selectedCityId: ctx.serverCity.id }
+}
+
+/** The provider's value as it is, without the first-paint rule above (for the gates). */
+export function useCityStatus(): CityContextValue {
+  const ctx = useContext(CityContext)
+  if (!ctx) {
+    throw new Error('useCityStatus must be used within CityProvider')
+  }
   return ctx
 }
 
 export function useOptionalCityName(): string {
   const ctx = useContext(CityContext)
+  const hydrated = useHydrated()
+  if (!hydrated && ctx?.serverCity) return ctx.serverCity.name
   return ctx?.selectedCity?.name || getSelectedCityName() || 'Your city'
 }

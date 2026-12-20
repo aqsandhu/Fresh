@@ -160,7 +160,10 @@ export function ProductListingGrid({
   isFetchingNextPage,
   onLoadMore,
   empty,
+  pending = false,
 }: {
+  /** The cards show the server's first copy; this city's own list is still loading. */
+  pending?: boolean
   products: Product[]
   total: number
   isLoading: boolean
@@ -194,7 +197,7 @@ export function ProductListingGrid({
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: Math.min((index % PRODUCTS_PAGE_SIZE) * 0.03, 0.4) }}
           >
-            <ProductCard product={product} />
+            <ProductCard product={product} pending={pending} />
           </m.div>
         ))}
       </div>

@@ -17,6 +17,8 @@ export interface ApiProductRow {
   nameEn?: string | null;
   name_ur?: string | null;
   nameUr?: string | null;
+  /** Readable address segment of the product page (unique within a city). */
+  slug?: string | null;
   description_en?: string | null;
   descriptionEn?: string | null;
   short_description?: string | null;

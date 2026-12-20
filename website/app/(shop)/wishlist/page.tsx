@@ -13,6 +13,7 @@ import { useCityContext } from '@/context/CityContext'
 import { productsApi, wishlistApi } from '@/lib/api'
 import ProductPrice from '@/components/ui/ProductPrice'
 import { Product } from '@/types'
+import { productHref } from '@/lib/utils'
 
 // The wishlist (W22): ids kept with the account when signed in (on this device
 // for a guest); the details — price, stock — come live from this city's
@@ -141,7 +142,7 @@ export default function WishlistPage() {
                 </button>
               </div>
               <div className="p-4">
-                <Link href={`/product/${product.id}`} className="font-semibold text-gray-900 mb-3 block hover:text-primary-600">
+                <Link href={productHref(product)} className="font-semibold text-gray-900 mb-3 block hover:text-primary-600">
                   {product.name}
                 </Link>
                 <div className="flex items-center justify-between">

@@ -76,6 +76,10 @@ export interface Product {
   chickenOnly?: boolean;
   isChickenOnly?: boolean;
   category?: string;
+  /** The category's display name ("Dry Fruit"); `category` holds its slug. */
+  categoryName?: string;
+  /** Readable address segment — /product/<slug>. */
+  slug?: string;
   /** Optional admin-set fraction prices; null/undefined => derive from `price`. */
   halfKgPrice?: number | null;
   quarterKgPrice?: number | null;

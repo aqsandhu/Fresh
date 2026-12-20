@@ -47,6 +47,16 @@ export function formatProductUnitSuffix(unit?: string | null): string {
   return `/${trimmed}`
 }
 
+/**
+ * Address of a product page. Uses the readable slug (/product/aloo) — better
+ * for search engines and for sharing — and falls back to the id for products
+ * saved in an older cart / wishlist that carry no slug.
+ */
+export function productHref(product: { id: string; slug?: string | null }): string {
+  const slug = (product.slug || '').trim()
+  return `/product/${slug ? encodeURIComponent(slug) : product.id}`
+}
+
 // Helper to safely get a product image with fallback placeholder.
 export function getProductImage(product: any): string {
   if (!product) return '/placeholder-product.svg'

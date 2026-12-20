@@ -12,6 +12,8 @@ import Badge from './Badge'
 import SmartImage from './SmartImage'
 import toast from 'react-hot-toast'
 import { getUnitOptions, unitLabelShort, offeredQualities, qualityStock } from '@/lib/unitPricing'
+import { productHref as productPath } from '@/lib/utils'
+import { useHydrated } from '@/lib/useHydrated'
 
 interface ProductCardProps {
   product: Product
@@ -19,6 +21,9 @@ interface ProductCardProps {
   /** Above the fold (first featured row): load the photo at once — it is the
    *  page's largest image, and lazy loading delayed it (LCP). */
   priority?: boolean
+  /** The card shows the server's first copy of the list; this city's own
+   *  price and stock are still loading — nothing can be added yet. */
+  pending?: boolean
 }
 
 function ImageFallback() {
@@ -31,7 +36,7 @@ function ImageFallback() {
 }
 
 /** Layout mirrors customer-app ProductCard (fullWidth / featured grid). */
-export default function ProductCard({ product, showAddToCart = true, priority = false }: ProductCardProps) {
+export default function ProductCard({ product, showAddToCart = true, priority = false, pending = false }: ProductCardProps) {
   const { addItem, updateQuantity, items } = useCartStore()
   const notifyVariableWeight = useVariableWeightNotice((s) => s.notify)
   // Quality tiers (A/B/C). B/C only appear when the admin set their consumer price.
@@ -54,9 +59,13 @@ export default function ProductCard({ product, showAddToCart = true, priority = 
       (item.unit || 'full') === selectedUnit &&
       (item.quality || 'A') === selectedQuality
   )
-  const quantity = cartItem?.quantity || 0
+  // The cart lives in this browser only; a card that arrives in the server
+  // HTML (category page) shows "Add" first, then the cart's own count.
+  const hydrated = useHydrated()
+  const quantity = hydrated ? cartItem?.quantity || 0 : 0
 
   const handleAddToCart = () => {
+    if (pending) return
     addItem(product, 1, selectedUnit, selectedQuality)
     if (product.isVariableWeight) {
       notifyVariableWeight(product.id, product.variableWeightNote)
@@ -85,7 +94,7 @@ export default function ProductCard({ product, showAddToCart = true, priority = 
         )
       : 0
 
-  const productHref = `/product/${product.id}`
+  const productHref = productPath(product)
 
   return (
     <div className="h-full w-full">
@@ -228,6 +237,7 @@ export default function ProductCard({ product, showAddToCart = true, priority = 
               <button
                 type="button"
                 onClick={handleAddToCart}
+                disabled={pending}
                 className="w-full mt-1 inline-flex items-center justify-center gap-1.5 bg-primary-700 hover:bg-primary-800 text-white text-[13px] font-bold py-2 rounded-lg transition-colors"
               >
                 <ShoppingCart className="w-4 h-4" />

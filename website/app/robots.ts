@@ -1,6 +1,5 @@
 import type { MetadataRoute } from 'next'
-
-const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://freshbazar.pk').replace(/\/$/, '')
+import { SITE_URL } from '@/lib/siteUrl'
 
 // Auth-gated and user-specific routes carry no SEO value and should never be
 // indexed. Keeping them out of search results also avoids leaking deep links
@@ -26,9 +25,10 @@ export default function robots(): MetadataRoute.Robots {
         '/ocp',
         '/restaurant',
         '/shareholder',
+        '/atta-chakki/requests',
       ],
     },
-    sitemap: `${SITE_URL}/sitemap.xml`,
+    sitemap: [`${SITE_URL}/sitemap.xml`],
     host: SITE_URL,
   }
 }

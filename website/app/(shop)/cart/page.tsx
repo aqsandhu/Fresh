@@ -20,7 +20,7 @@ import toast from 'react-hot-toast'
 import Button from '@/components/ui/Button'
 import EmptyState from '@/components/ui/EmptyState'
 import { useCartStore, useAuthStore } from '@/store/cartStore'
-import { formatPriceShort } from '@/lib/utils'
+import { formatPriceShort, productHref } from '@/lib/utils'
 import { getDeliveryHint, getVegFruitSubtotal } from '@/lib/deliveryRules'
 import { resolveLineUnitPrice, unitPriceCaption, unitLabelShort } from '@/lib/unitPricing'
 import ProductPrice from '@/components/ui/ProductPrice'
@@ -104,7 +104,7 @@ export default function CartPage() {
                       className="bg-white rounded-xl p-4 shadow-sm"
                     >
                       <div className="flex gap-4">
-                        <Link href={`/product/${item.product.id}`}>
+                        <Link href={productHref(item.product)}>
                           <div className="relative w-20 h-20 sm:w-24 sm:h-24 bg-gray-100 rounded-lg overflow-hidden flex-shrink-0">
                             <SmartImage
                               src={item.product?.image}
@@ -122,7 +122,7 @@ export default function CartPage() {
                         </Link>
 
                         <div className="flex-1 min-w-0">
-                          <Link href={`/product/${item.product.id}`}>
+                          <Link href={productHref(item.product)}>
                             <h3 className="font-semibold text-gray-900 truncate hover:text-primary-600">
                               {item.product.name}
                               {unitSuffix && (
