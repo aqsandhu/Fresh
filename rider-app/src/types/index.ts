@@ -287,7 +287,9 @@ export const PROBLEM_REASONS: readonly ProblemReason[] = [
 // ── Navigation param lists ───────────────────────────────────────────────────
 
 export type AuthStackParamList = {
-  Login: undefined;
+  /** `notice`: a one-off message shown above the form (e.g. "Password changed"). */
+  Login: { notice?: string } | undefined;
+  ForgotPassword: { phone?: string } | undefined;
 };
 
 export type MainTabParamList = {

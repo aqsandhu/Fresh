@@ -10,6 +10,7 @@ import {
   requireRider,
   verifyRiderActive,
   authRateLimiter,
+  otpRateLimiter,
   riderLocationRateLimiter,
   validate,
   riderSchemas,
@@ -24,6 +25,23 @@ const router = Router();
 // Same request rules as the customer sign-in: a missing / malformed phone used
 // to throw inside the handler and answer 500 (G37).
 router.post('/login', authRateLimiter, validate(authSchemas.riderLogin), authController.riderLogin);
+
+// Forgotten password: a one-time code on WhatsApp / SMS, then a new password.
+// Live only while real codes are being sent (never with OTP bypass on);
+// /auth-options tells the app whether to show the link at all.
+router.get('/auth-options', authController.riderAuthOptions);
+router.post(
+  '/forgot-password/start',
+  otpRateLimiter,
+  validate(authSchemas.riderForgotStart),
+  authController.riderForgotPasswordStart
+);
+router.post(
+  '/forgot-password/reset',
+  authRateLimiter,
+  validate(authSchemas.riderForgotReset),
+  authController.riderForgotPasswordReset
+);
 
 // All rider routes require authentication and rider role
 router.use(authenticate);

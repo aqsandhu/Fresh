@@ -4,7 +4,7 @@ import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
-jest.mock('@/utils/otpBypass', () => ({ isOtpBypassEnabled: () => false, otpBypassHint: () => '' }));
+jest.mock('@/utils/otpBypass', () => ({ noteServerOtpMode: () => undefined, isBuildTimeOtpBypass: () => false, isOtpBypassEnabled: () => false, otpBypassHint: () => '' }));
 jest.mock('@/lib/phoneStorage', () => ({
   getLastPhone: async () => null,
   maskPhone: (p: string) => p,

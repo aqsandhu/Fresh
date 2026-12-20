@@ -18,7 +18,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Toast from 'react-native-toast-message';
 import { AuthStackParamList, RootStackParamList } from '@app-types';
 import { COLORS, SPACING, BORDER_RADIUS, VALIDATION } from '@utils/constants';
-import { isOtpBypassEnabled, isValidOtpBypassCode, otpBypassHint } from '@utils/otpBypass';
+import { isOtpBypassEnabled, isBuildTimeOtpBypass, isValidOtpBypassCode, otpBypassHint } from '@utils/otpBypass';
 import { finishAuthRedirect } from '@utils/authRedirect';
 import { Button, Input, LoadingOverlay } from '@components';
 import AuthShell from '@components/auth/AuthShell';
@@ -139,7 +139,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
   const verifyOtp = async (code: string) => {
     if (code.length !== 6) return;
 
-    if (isOtpBypassEnabled() && !isValidOtpBypassCode(code)) {
+    if (isBuildTimeOtpBypass() && !isValidOtpBypassCode(code)) {
       Toast.show({ type: 'error', text1: 'Invalid OTP. Please try again.' });
       setOtp(['', '', '', '', '', '']);
       otpInputRefs.current[0]?.focus();

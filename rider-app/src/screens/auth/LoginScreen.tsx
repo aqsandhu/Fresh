@@ -12,17 +12,37 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useAuthStore } from '../../store/authStore';
+import { passwordResetService } from '../../services/passwordReset.service';
+import type { AuthStackParamList } from '../../types';
 import { useT } from '../../i18n';
 import Button from '../../components/Button';
 import { BrandLogo } from '../../components/BrandLogo';
 import { Banner } from '../../components/ui';
 import { colors, radius, spacing, typography, shadow, TOUCH_TARGET } from '../../theme';
 import { isValidPhoneNumber } from '../../utils/helpers';
-import { APP_VERSION, RIDER_APPLY_URL } from '../../utils/constants';
+import { APP_VERSION, RIDER_APPLY_URL, PRIVACY_POLICY_URL, TERMS_URL } from '../../utils/constants';
 
-const LoginScreen: React.FC = () => {
+// The navigator passes these; a bare <LoginScreen /> (tests) works without them.
+type Props = Partial<NativeStackScreenProps<AuthStackParamList, 'Login'>>;
+
+const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t } = useT();
+  // "Forgot password?" is offered only while the server can send a real
+  // one-time code (WhatsApp / SMS). Until that service is switched on the
+  // link stays hidden and the rider is told to contact the office, as before.
+  const [canResetByCode, setCanResetByCode] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    passwordResetService.isAvailable().then((yes) => {
+      if (alive) setCanResetByCode(yes);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const notice = route?.params?.notice;
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -96,6 +116,15 @@ const LoginScreen: React.FC = () => {
                 style={styles.banner}
               />
             ) : null}
+            {notice && !error ? (
+              <Banner
+                tone="success"
+                icon="check-circle-outline"
+                message={notice}
+                onDismiss={() => navigation?.setParams({ notice: undefined })}
+                style={styles.banner}
+              />
+            ) : null}
             {error ? <Banner tone="danger" icon="alert-circle-outline" title={t('auth.errorTitle')} message={error} style={styles.banner} /> : null}
 
             <View style={styles.field}>
@@ -153,6 +182,16 @@ const LoginScreen: React.FC = () => {
                 </TouchableOpacity>
               </View>
               {passwordError ? <Text style={styles.errorText}>{passwordError}</Text> : null}
+              {canResetByCode && navigation ? (
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('ForgotPassword', { phone })}
+                  accessibilityRole="link"
+                  style={styles.forgotLink}
+                  testID="login-forgot"
+                >
+                  <Text style={styles.forgotText}>{t('auth.forgot')}</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
             <Button
@@ -180,6 +219,17 @@ const LoginScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
 
+          {/* The privacy policy is reachable before sign-in too (store rule for
+              an app that collects location). */}
+          <View style={styles.legalRow}>
+            <TouchableOpacity onPress={() => Linking.openURL(PRIVACY_POLICY_URL).catch(() => undefined)} accessibilityRole="link" style={styles.legalLink} testID="login-privacy">
+              <Text style={styles.legalText}>{t('auth.privacy')}</Text>
+            </TouchableOpacity>
+            <Text style={styles.legalDot}>·</Text>
+            <TouchableOpacity onPress={() => Linking.openURL(TERMS_URL).catch(() => undefined)} accessibilityRole="link" style={styles.legalLink} testID="login-terms">
+              <Text style={styles.legalText}>{t('auth.terms')}</Text>
+            </TouchableOpacity>
+          </View>
           <Text style={styles.version}>{t('common.version', { version: APP_VERSION })}</Text>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -189,6 +239,8 @@ const LoginScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   applyLink: { marginTop: spacing.md, alignItems: 'center', paddingVertical: spacing.sm, minHeight: TOUCH_TARGET, justifyContent: 'center' },
+  forgotLink: { alignSelf: 'flex-end', minHeight: TOUCH_TARGET, justifyContent: 'center', paddingLeft: spacing.md },
+  forgotText: { fontSize: typography.size.sm, color: colors.primary, fontWeight: typography.weight.semibold },
   applyText: { fontSize: typography.size.sm, color: colors.primary, fontWeight: typography.weight.semibold, textAlign: 'center' },
   container: { flex: 1, backgroundColor: colors.gray900 },
   flex: { flex: 1 },
@@ -224,7 +276,11 @@ const styles = StyleSheet.create({
   errorText: { fontSize: typography.size.sm, color: colors.danger, marginTop: spacing.xs },
   submit: { marginTop: spacing.sm },
   help: { fontSize: typography.size.sm, color: colors.textMuted, textAlign: 'center', marginTop: spacing.lg },
-  version: { textAlign: 'center', fontSize: typography.size.xs, color: colors.gray500, marginTop: spacing.xl },
+  legalRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: spacing.lg },
+  legalLink: { minHeight: TOUCH_TARGET, justifyContent: 'center', paddingHorizontal: spacing.md },
+  legalText: { fontSize: typography.size.sm, color: colors.gray300, textDecorationLine: 'underline' },
+  legalDot: { color: colors.gray500 },
+  version: { textAlign: 'center', fontSize: typography.size.xs, color: colors.gray500, marginTop: spacing.sm },
 });
 
 export default LoginScreen;

@@ -44,6 +44,9 @@ export async function sendWhatsAppOtp(phoneE164: string, code: string): Promise<
     return { ok: false, error: 'WhatsApp sender not configured' };
   }
 
+  // Meta's Cloud API by default. WHATSAPP_API_BASE_URL is for a provider that
+  // hosts the same API at its own address (a Pakistani BSP) and for local tests.
+  const apiBase = (process.env.WHATSAPP_API_BASE_URL || 'https://graph.facebook.com').replace(/\/+$/, '');
   const apiVersion = process.env.WHATSAPP_API_VERSION || 'v21.0';
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
   const template = process.env.WHATSAPP_OTP_TEMPLATE || 'otp_code';
@@ -51,7 +54,7 @@ export async function sendWhatsAppOtp(phoneE164: string, code: string): Promise<
 
   try {
     const response = await fetchWithTimeout(
-      `https://graph.facebook.com/${apiVersion}/${phoneNumberId}/messages`,
+      `${apiBase}/${apiVersion}/${phoneNumberId}/messages`,
       {
         method: 'POST',
         headers: {

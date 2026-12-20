@@ -25,6 +25,7 @@ import {
 import type { RootStackParamList, AuthStackParamList, MainTabParamList } from '../types';
 
 import LoginScreen from '../screens/auth/LoginScreen';
+import ForgotPasswordScreen from '../screens/auth/ForgotPasswordScreen';
 import HomeScreen from '../screens/home/HomeScreen';
 import TasksListScreen from '../screens/tasks/TasksListScreen';
 import TaskDetailScreen from '../screens/tasks/TaskDetailScreen';
@@ -94,6 +95,7 @@ const MainTabs = () => {
 const AuthNavigator = () => (
   <AuthStack.Navigator id="AuthStack" screenOptions={{ headerShown: false }}>
     <AuthStack.Screen name="Login" component={LoginScreen} />
+    <AuthStack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
   </AuthStack.Navigator>
 );
 

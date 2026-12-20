@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { User, AuthState } from '@app-types';
 import { authService } from '@services/auth.service';
 import { STORAGE_KEYS } from '@utils/constants';
+import { noteServerOtpMode } from '@utils/otpBypass';
 import {
   storeTokens,
   setStoredToken,
@@ -54,6 +55,9 @@ export const useAuthStore = create<AuthStore>()(
         try {
           const response = await authService.sendOtp({ phone, channel });
           if (response.success && response.data) {
+            // The server says whether codes are real (WhatsApp / SMS) or the
+            // temporary fixed one — the sign-in screens follow it.
+            noteServerOtpMode(response.data);
             return {
               userExists: response.data.userExists,
               userName: response.data.userName,

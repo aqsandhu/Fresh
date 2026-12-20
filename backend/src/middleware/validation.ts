@@ -217,6 +217,21 @@ export const authSchemas = {
     phone: Joi.string().trim().min(10).max(20).required(),
     password: Joi.string().max(200).required(),
   }),
+
+  // Rider password reset by one-time code (only live while real codes are sent).
+  riderForgotStart: Joi.object({
+    phone: commonSchemas.phone.required(),
+    channel: Joi.string().valid('whatsapp', 'sms'),
+  }),
+  riderForgotReset: Joi.object({
+    phone: commonSchemas.phone.required(),
+    code: otpCodeField,
+    newPassword: Joi.string().min(8).max(128).required().messages({
+      'string.min': 'Password must be at least 8 characters',
+      'string.max': 'Password is too long',
+      'any.required': 'New password is required',
+    }),
+  }),
   
   // Website sends an EMPTY body — its refresh token lives in an HttpOnly
   // cookie that the controller reads via getRefreshTokenFromRequest. Requiring

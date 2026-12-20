@@ -10,6 +10,8 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNav,
 }));
 jest.mock('@utils/otpBypass', () => ({
+  noteServerOtpMode: () => undefined,
+  isBuildTimeOtpBypass: () => false,
   isOtpBypassEnabled: () => false,
   isValidOtpBypassCode: () => false,
   getOtpBypassCode: () => '',

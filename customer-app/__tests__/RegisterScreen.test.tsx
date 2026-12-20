@@ -12,6 +12,8 @@ jest.mock('@react-navigation/native', () => ({
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
 jest.mock('@utils/otpBypass', () => ({
+  noteServerOtpMode: () => undefined,
+  isBuildTimeOtpBypass: () => false,
   isOtpBypassEnabled: () => false,
   isValidOtpBypassCode: () => false,
   getOtpBypassCode: () => '',

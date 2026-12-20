@@ -21,10 +21,45 @@ jest.mock('../src/store/authStore', () => {
   return { useAuthStore };
 });
 
+const mockIsAvailable = jest.fn();
+jest.mock('../src/services/passwordReset.service', () => ({
+  passwordResetService: { isAvailable: (...args: unknown[]) => mockIsAvailable(...args) },
+}));
+
 import LoginScreen from '../src/screens/auth/LoginScreen';
 
 describe('Rider LoginScreen', () => {
-  beforeEach(() => mockLogin.mockReset());
+  beforeEach(() => {
+    mockLogin.mockReset();
+    mockIsAvailable.mockReset().mockResolvedValue(false);
+  });
+
+  // Forgotten password by one-time code (Dec 2026): the link exists only
+  // while the server can send a real WhatsApp / SMS code.
+  describe('"Forgot password?"', () => {
+    const navigation = { navigate: jest.fn(), setParams: jest.fn() } as never;
+
+    it('is hidden while the code service is off (today: OTP bypass)', async () => {
+      const { queryByTestId } = render(<LoginScreen navigation={navigation} />);
+      await waitFor(() => expect(mockIsAvailable).toHaveBeenCalled());
+      expect(queryByTestId('login-forgot')).toBeNull();
+    });
+
+    it('appears when the server can send codes, and carries the typed number over', async () => {
+      mockIsAvailable.mockResolvedValue(true);
+      const { findByTestId, getByTestId } = render(<LoginScreen navigation={navigation} />);
+      fireEvent.changeText(getByTestId('login-phone'), '03001234567');
+      fireEvent.press(await findByTestId('login-forgot'));
+      expect((navigation as { navigate: jest.Mock }).navigate).toHaveBeenCalledWith('ForgotPassword', { phone: '03001234567' });
+    });
+
+    it('after a reset the sign-in screen says the password was changed', async () => {
+      const route = { params: { notice: 'Password changed. Sign in with your new password.' } } as never;
+      const { getByText } = render(<LoginScreen navigation={navigation} route={route} />);
+      expect(getByText('Password changed. Sign in with your new password.')).toBeTruthy();
+      await waitFor(() => expect(mockIsAvailable).toHaveBeenCalled());
+    });
+  });
 
   it('renders the form', () => {
     const { getByTestId, getByText } = render(<LoginScreen />);

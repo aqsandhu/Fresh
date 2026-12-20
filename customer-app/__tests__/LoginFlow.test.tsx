@@ -12,7 +12,7 @@ jest.mock('@react-navigation/native', () => ({
   useRoute: () => mockRoute,
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
-jest.mock('@utils/otpBypass', () => ({ isOtpBypassEnabled: () => false, otpBypassHint: () => '', isValidOtpBypassCode: () => false, getOtpBypassCode: () => '' }));
+jest.mock('@utils/otpBypass', () => ({ noteServerOtpMode: () => undefined, isBuildTimeOtpBypass: () => false, isOtpBypassEnabled: () => false, otpBypassHint: () => '', isValidOtpBypassCode: () => false, getOtpBypassCode: () => '' }));
 jest.mock('@/lib/phoneAutoFill', () => ({ getDevicePhoneNumber: async () => null, startSmsOtpListener: () => () => undefined, e164ToLocalPk: () => null }));
 jest.mock('@/lib/phoneStorage', () => ({
   getLastPhone: async () => null,

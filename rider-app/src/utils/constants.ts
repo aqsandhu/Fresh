@@ -87,5 +87,10 @@ export const MAP_CONFIG = {
 export const LOCATION_TASK_NAME = 'background-location-task';
 
 /** Public website (for "apply to become a rider" and policy links). */
-export const WEBSITE_URL = (process.env.EXPO_PUBLIC_WEBSITE_URL?.trim() || 'https://freshbazar.pk').replace(/\/$/, '');
+export const WEBSITE_URL = (process.env.EXPO_PUBLIC_WEBSITE_URL?.trim() || 'https://www.freshbazar.pk').replace(/\/$/, '');
 export const RIDER_APPLY_URL = `${WEBSITE_URL}/work-as-rider`;
+/** Store rule (Google Play user-data policy): the policy must be reachable from inside the app. */
+export const PRIVACY_POLICY_URL = `${WEBSITE_URL}/privacy`;
+export const TERMS_URL = `${WEBSITE_URL}/terms`;
+/** Where a rider asks for his account and data to be erased (accounts are opened by the office). */
+export const PRIVACY_EMAIL = 'privacy@freshbazar.pk';

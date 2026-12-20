@@ -7,3 +7,4 @@ export * from './auth/otp';
 export * from './auth/account';
 export * from './auth/pin';
 export * from './auth/staff';
+export * from './auth/riderReset';
