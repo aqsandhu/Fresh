@@ -29,7 +29,11 @@
     "apk": {
       "extends": "production",
       "distribution": "internal",
-      "autoIncrement": false,
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://freshbazar-backend.onrender.com/api",
+        "ORG_GRADLE_PROJECT_reactNativeArchitectures": "armeabi-v7a,arm64-v8a"
+      },
       "android": {
         "buildType": "apk"
       }
