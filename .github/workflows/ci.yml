@@ -38,8 +38,10 @@ jobs:
       - name: Lint
         run: pnpm exec turbo run lint
 
+      # Two workspaces at a time: each jest run already uses every core, and all
+      # five at once made slow tests run out of time on the runner.
       - name: Test (all workspaces)
-        run: pnpm exec turbo run test
+        run: pnpm exec turbo run test --concurrency=2
 
       # Fails on any known production vulnerability. Advisories with no
       # compatible fix are reviewed and listed in package.json

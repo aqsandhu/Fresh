@@ -131,3 +131,9 @@ jest.mock('@expo/vector-icons', () => {
     }
   );
 });
+
+// findBy* / waitFor give up after 1 s by default. With every workspace under
+// test at once (CI) a screen can take longer to settle — wait up to 5 s; a
+// test that passes is not slowed down.
+const { configure } = require('@testing-library/react-native');
+configure({ asyncUtilTimeout: 5000 });

@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import { configure as configureTestingLibrary } from '@testing-library/react';
 
 process.env.VITE_API_URL = 'http://localhost:3000/api';
 process.env.NODE_ENV = 'test';
@@ -79,3 +80,8 @@ beforeAll(() => {
 afterAll(() => {
   console.error = originalError;
 });
+
+// findBy* / waitFor give up after 1 s by default. With every workspace under
+// test at once (CI) a page can take longer to settle — wait up to 5 s; a test
+// that passes is not slowed down.
+configureTestingLibrary({ asyncUtilTimeout: 5000 });

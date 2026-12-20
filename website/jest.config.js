@@ -47,7 +47,9 @@ module.exports = {
     }],
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
-  testTimeout: 10000,
+  // All workspaces are tested at once in CI; on a loaded machine one slow test
+  // must not fail the run (the rider app had no limit set and fell back to 5 s).
+  testTimeout: 30000,
   verbose: true,
   clearMocks: true,
   restoreMocks: true,

@@ -10,7 +10,9 @@ module.exports = {
   },
   // RN renders can exceed jest's 5s default when suites run in parallel
   // (turbo/CI) — a real hang still fails, just later.
-  testTimeout: 15000,
+  // All workspaces are tested at once in CI; on a loaded machine one slow test
+  // must not fail the run (the rider app had no limit set and fell back to 5 s).
+  testTimeout: 30000,
   // Every source file counts — without this only files a test happens to
   // load were measured, which showed 2–3 times the real coverage.
   collectCoverageFrom: ['src/**/*.{ts,tsx}', '!src/**/*.d.ts'],

@@ -1,6 +1,9 @@
 module.exports = {
   preset: 'jest-expo',
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
+  // All workspaces are tested at once in CI; on a loaded machine one slow test
+  // must not fail the run (the rider app had no limit set and fell back to 5 s).
+  testTimeout: 30000,
   // tsconfig maps `react` → @types/react so `tsc` resolves a single @types/react
   // copy (fixes the React 18/19 skew from the shared monorepo). jest-expo turns
   // tsconfig paths into moduleNameMapper, which would wrongly point the RUNTIME
