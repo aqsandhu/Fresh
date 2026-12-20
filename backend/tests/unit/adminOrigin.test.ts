@@ -20,8 +20,26 @@ describe('adminCookieOriginGuard', () => {
   });
 
   it('reads one or more addresses, ignoring case, spaces and a trailing slash', () => {
-    expect(allowedAdminOrigins()).toEqual([ADMIN, 'http://localhost:5173']);
+    expect(allowedAdminOrigins()).toEqual([ADMIN, 'https://www.admin.freshbazar.example', 'http://localhost:5173', 'http://www.localhost:5173']);
     expect(allowedAdminOrigins({ ADMIN_PANEL_ORIGIN: '' } as NodeJS.ProcessEnv)).toEqual([]);
+  });
+
+  // 20 Dec 2026: the panel's host started redirecting admin.… to www.admin.…
+  // while the setting named the bare address — every admin sign-in got 403.
+  it('the www form of the panel address is the same panel (and the other way round)', async () => {
+    const viaWww = await request(app).get('/api/auth/socket-token').set('X-Client-Platform', 'admin-cookie').set('Origin', 'https://www.admin.freshbazar.example');
+    expect(viaWww.status).toBe(200);
+
+    process.env.ADMIN_PANEL_ORIGIN = 'https://www.admin.freshbazar.example';
+    const viaBare = await request(app).get('/api/auth/socket-token').set('X-Client-Platform', 'admin-cookie').set('Origin', ADMIN);
+    expect(viaBare.status).toBe(200);
+  });
+
+  it('…but that never lets the shop website in', async () => {
+    for (const origin of ['https://www.freshbazar.example', 'https://freshbazar.example', 'https://www.www.admin.freshbazar.example', 'https://admin.freshbazar.example.evil.test']) {
+      const r = await request(app).get('/api/auth/socket-token').set('X-Client-Platform', 'admin-cookie').set('Origin', origin);
+      expect(r.status).toBe(403);
+    }
   });
 
   it('the admin panel itself goes through', async () => {

@@ -20,12 +20,32 @@ import logger from '../utils/logger';
 
 const normalise = (o: string): string => o.trim().toLowerCase().replace(/\/+$/, '');
 
-/** The admin panel address(es) from ADMIN_PANEL_ORIGIN; [] when not set. */
+/**
+ * "https://admin.site" and "https://www.admin.site" are the same panel: hosting
+ * is routinely set to redirect one to the other, and which of the two the
+ * browser ends up on is decided there, not here. In December 2026 the panel's
+ * host began redirecting to the www form while this setting named the bare one
+ * — every admin sign-in was refused ("did not come from the admin panel").
+ * The www twin of a listed address is therefore accepted too. It is still the
+ * panel's own host; the shop website's address is never implied by it.
+ */
+function withWwwTwin(origin: string): string[] {
+  try {
+    const url = new URL(origin);
+    const twinHost = url.hostname.startsWith('www.') ? url.hostname.slice(4) : `www.${url.hostname}`;
+    return [origin, `${url.protocol}//${twinHost}${url.port ? `:${url.port}` : ''}`];
+  } catch {
+    return [origin];
+  }
+}
+
+/** The admin panel address(es) from ADMIN_PANEL_ORIGIN (each with its www twin); [] when not set. */
 export function allowedAdminOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
-  return String(env.ADMIN_PANEL_ORIGIN || '')
+  const listed = String(env.ADMIN_PANEL_ORIGIN || '')
     .split(',')
     .map(normalise)
     .filter(Boolean);
+  return [...new Set(listed.flatMap(withWwwTwin))];
 }
 
 /** "https://a.b/c?d" → "https://a.b"; anything unparseable → null. */
