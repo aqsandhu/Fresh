@@ -211,3 +211,75 @@ describe('POST /api/auth/delete-account', () => {
     expect(mockWithTransaction).not.toHaveBeenCalled();
   });
 });
+
+// ============================================================================
+// Security check S1 (8 Dec 2026): the public customer sign-in handed an admin
+// account a full admin session (no admin password check, no second step).
+// ============================================================================
+describe('S1: staff accounts cannot sign in through the customer sign-in', () => {
+  const PASSWORD = 'Secret123!';
+  const HASH = bcrypt.hashSync(PASSWORD, 4);
+  let n = 0;
+  const phone = () => `+92300555${(n++).toString().padStart(4, '0')}`;
+  const userRow = (p: string, role: string) => ({
+    id: `${role}-1`, phone: p, full_name: 'Staff', email: null, password_hash: HASH,
+    role, status: 'active', is_phone_verified: true,
+  });
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it.each(['admin', 'super_admin', 'rider'])('POST /auth/login with the RIGHT password of a %s account → 403, no tokens', async (role) => {
+    const p = phone();
+    routeBySql({ 'FROM users WHERE phone': () => ok([userRow(p, role)]) });
+    const res = await request(app).post('/api/auth/login').send({ phone: p, password: PASSWORD });
+    expect(res.status).toBe(403);
+    expect(res.body.data?.tokens).toBeUndefined();
+    expect(res.headers['set-cookie']).toBeUndefined();
+    const sqls = mockQuery.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => s.includes('INSERT INTO refresh_tokens'))).toBe(false);
+  });
+
+  it('a customer still signs in with the password', async () => {
+    const p = phone();
+    routeBySql({
+      'FROM users WHERE phone': () => ok([userRow(p, 'customer')]),
+      'INSERT INTO refresh_tokens': () => ok([{ id: 'rt-1' }], 'INSERT'),
+    });
+    const res = await request(app).post('/api/auth/login').send({ phone: p, password: PASSWORD });
+    expect(res.status).toBe(200);
+    expect(res.body.data.tokens.accessToken).toBeTruthy();
+  });
+
+  it('an admin refresh token WITHOUT the admin scope cannot be renewed (401)', async () => {
+    routeBySql({
+      'FROM refresh_tokens': () => ok([{ id: 'rt-1' }]),
+      'FROM users WHERE id': () => ok([{ id: 'admin-1', phone: '+923001234567', role: 'super_admin', status: 'active' }]),
+    });
+    const res = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: signRefreshToken({ userId: 'admin-1', role: 'super_admin', scope: undefined }) });
+    expect(res.status).toBe(401);
+  });
+
+  it('an admin-panel refresh token renews into an admin-scoped session', async () => {
+    routeBySql({
+      'FROM refresh_tokens': () => ok([{ id: 'rt-1' }]),
+      'FROM users WHERE id': () => ok([{ id: 'admin-1', phone: '+923001234567', role: 'admin', status: 'active' }]),
+      'UPDATE refresh_tokens': () => ok([], 'UPDATE'),
+      'INSERT INTO refresh_tokens': () => ok([{ id: 'rt-2' }], 'INSERT'),
+    });
+    const res = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: signRefreshToken({ userId: 'admin-1', role: 'admin' }) });
+    expect(res.status).toBe(200);
+    expect((jwt.decode(res.body.data.tokens.accessToken) as any).scope).toBe('admin');
+  });
+
+  it('an admin access token without the admin scope is refused on every route (401)', async () => {
+    const res = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${signAccessToken({ userId: 'admin-1', role: 'super_admin', scope: undefined })}`);
+    expect(res.status).toBe(401);
+    expect(res.body.message).toBe('Invalid token');
+  });
+});

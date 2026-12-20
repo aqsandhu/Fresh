@@ -3,6 +3,7 @@
 import { Request, Response } from 'express';
 import { successResponse, errorResponse, createdResponse } from '../../utils/response';
 import { setAuthCookies, stripTokensFromAuthData } from '../../utils/authCookies';
+import { ADMIN_USE_PANEL_MESSAGE } from '../../utils/authTokens';
 
 export const SALT_ROUNDS = 12;
 
@@ -46,3 +47,18 @@ export const PIN_BCRYPT_ROUNDS = 10;
 // exist, so "user not found" costs the same CPU time as "wrong credential"
 // (timing-side-channel account enumeration). Never matched intentionally.
 export const DUMMY_PIN_HASH = '$2b$10$C6UzMDM.H6dfI/f/IKcEeO7ZB8m4n6Q8l0t2u4v6w8x0y2a4c6e8g';
+
+// ============================================================================
+// STAFF ACCOUNTS ON THE CUSTOMER SIGN-IN (security check S1, 8 Dec 2026)
+// The customer sign-in (OTP, password, PIN, PIN reset) used to hand an admin
+// account a full admin session — no admin password, no second step — and a
+// rider account a rider session without the rider password. Staff accounts now
+// sign in only from their own app / panel; this says where.
+// ============================================================================
+export const RIDER_USE_APP_MESSAGE = 'This number belongs to a rider account. Please sign in from the Fresh Bazar Rider app.';
+
+export function staffSignInRefusal(role: unknown): string | null {
+  if (role === 'admin' || role === 'super_admin') return ADMIN_USE_PANEL_MESSAGE;
+  if (role === 'rider') return RIDER_USE_APP_MESSAGE;
+  return null;
+}

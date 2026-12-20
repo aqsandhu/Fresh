@@ -39,6 +39,8 @@ export interface JwtPayload {
   role: UserRole;
   /** 'refresh' on refresh tokens, 'socket' on socket-handshake tokens */
   type?: 'refresh' | 'socket';
+  /** 'admin' only on tokens from the admin sign-in (see config/jwt.ts ADMIN_SCOPE) */
+  scope?: 'admin';
 }
 
 // ---------------------------------------------------------------------------

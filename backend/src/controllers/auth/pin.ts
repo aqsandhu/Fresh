@@ -17,7 +17,7 @@ import {
 } from '../../config/pinLockout';
 import logger from '../../utils/logger';
 import { isWeakPin, WEAK_PIN_MESSAGE } from '../../utils/pinStrength';
-import { attachAuthCookies, authSuccess, PIN_BCRYPT_ROUNDS, DUMMY_PIN_HASH } from './shared';
+import { attachAuthCookies, authSuccess, PIN_BCRYPT_ROUNDS, DUMMY_PIN_HASH, staffSignInRefusal } from './shared';
 
 /**
  * GET /api/auth/pin-status?phone=+92...
@@ -54,9 +54,10 @@ export const pinStatus = asyncHandler(async (req: Request, res: Response) => {
  */
 export const setPin = asyncHandler(async (req: Request, res: Response) => {
   if (!req.user?.id) return unauthorizedResponse(res, 'Authentication required');
-  // PIN login is a customer convenience — admin roles must use password login.
-  if (['admin', 'super_admin'].includes(req.user.role)) {
-    return errorResponse(res, 'PIN sign-in is not available for admin accounts', 403);
+  // PIN login is a customer convenience — staff (admin / rider) sign in from their own panel / app.
+  const staffRefusal = staffSignInRefusal(req.user.role);
+  if (staffRefusal) {
+    return errorResponse(res, staffRefusal, 403);
   }
   const { pin, current_pin: currentPin } = req.body as { pin: string; current_pin?: string };
 
@@ -179,9 +180,10 @@ export const verifyPin = asyncHandler(async (req: Request, res: Response) => {
     return unauthorizedResponse(res, 'Invalid phone or PIN');
   }
 
-  // PIN login is a customer convenience — admin roles must use password login.
-  if (['admin', 'super_admin'].includes(user.role)) {
-    return errorResponse(res, 'PIN sign-in is not available for admin accounts', 403);
+  // PIN login is a customer convenience — staff (admin / rider) sign in from their own panel / app.
+  const staffRefusal = staffSignInRefusal(user.role);
+  if (staffRefusal) {
+    return errorResponse(res, staffRefusal, 403);
   }
 
   if (user.status !== 'active') {
@@ -241,11 +243,16 @@ export const resetPinConfirm = asyncHandler(async (req: Request, res: Response) 
 
   const normalizedPhone = normalizePhoneNumber(fbResult.phone);
   const userRow = await query(
-    'SELECT id FROM users WHERE phone = $1 AND deleted_at IS NULL',
+    'SELECT id, role FROM users WHERE phone = $1 AND deleted_at IS NULL',
     [normalizedPhone]
   );
   if (userRow.rows.length === 0) {
     return errorResponse(res, 'No account found for this phone', 404);
+  }
+  // S1: a staff account has no customer PIN — the phone code must not set one.
+  const staffRefusal = staffSignInRefusal(userRow.rows[0].role);
+  if (staffRefusal) {
+    return errorResponse(res, staffRefusal, 403);
   }
 
   const pinReady = await ensurePinColumns();

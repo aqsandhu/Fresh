@@ -66,6 +66,12 @@ suite('real database — the real API end to end', () => {
     const { Client } = require(path.join(BM, 'pg'));
     db = new Client({ connectionString: DATABASE_URL });
     await db.connect();
+    // Sign-in limits + lockouts live in Postgres since S5 (migration 77) and
+    // outlive a server. Each suite boots its own app and used to start with
+    // empty counters (server memory); start from zero again, or the
+    // restaurant sign-up / login limits run out across the suites.
+    await db.query('DELETE FROM rate_limit_hits').catch(() => undefined);
+    await db.query('DELETE FROM auth_lockouts').catch(() => undefined);
   });
 
   afterAll(async () => {

@@ -23,9 +23,18 @@ export function buildApp(basePath: string, router: Router): Express {
   return app;
 }
 
+/** Admin-panel tokens carry scope 'admin' (S1): a customer-path token with an
+ *  admin role is refused, so the helper stamps the scope the panel login would.
+ *  Pass `scope: undefined` explicitly to sign the refused, unscoped shape. */
+function adminScope(overrides: Record<string, unknown>): Record<string, unknown> {
+  const role = overrides.role;
+  if ((role === 'admin' || role === 'super_admin') && !('scope' in overrides)) return { scope: 'admin' };
+  return {};
+}
+
 export function signAccessToken(overrides: Record<string, unknown> = {}): string {
   return jwt.sign(
-    { userId: 'user-1', phone: '+923001234567', role: 'customer', ...overrides },
+    { userId: 'user-1', phone: '+923001234567', role: 'customer', ...adminScope(overrides), ...overrides },
     process.env.JWT_SECRET as string,
     { expiresIn: '15m' }
   );
@@ -33,7 +42,7 @@ export function signAccessToken(overrides: Record<string, unknown> = {}): string
 
 export function signRefreshToken(overrides: Record<string, unknown> = {}): string {
   return jwt.sign(
-    { userId: 'user-1', phone: '+923001234567', role: 'customer', type: 'refresh', ...overrides },
+    { userId: 'user-1', phone: '+923001234567', role: 'customer', type: 'refresh', ...adminScope(overrides), ...overrides },
     process.env.JWT_REFRESH_SECRET as string,
     { expiresIn: '7d' }
   );

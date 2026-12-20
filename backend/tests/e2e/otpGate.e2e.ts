@@ -43,4 +43,33 @@ suite('OTP send gate on a real database (A40)', () => {
     await otp.completeOtpSend(slot.reservationId, p, '654321', 'sms');
     expect((await otp.verifyStoredOtp(p, '654321')).success).toBe(true);
   });
+
+  // S3 (8 Dec 2026): the code was compared first and a miss counted after, so
+  // guesses sent together were ALL compared while each saw "0 tries used"
+  // (proved live: 300 parallel guesses → signed in). Now only 5 are compared.
+  it('30 wrong guesses at once: exactly 5 are compared, then even the right code is refused', async () => {
+    const p = phone();
+    await otp.persistOtp(p, '482913', 'sms', null);
+    const guesses = Array.from({ length: 30 }, (_, i) => String(100000 + i));
+    const results = await Promise.all(guesses.map((g) => otp.verifyStoredOtp(p, g)));
+    const compared = results.filter((r: any) => /Invalid OTP/.test(r.message)).length;
+    const blocked = results.filter((r: any) => /Too many wrong attempts/.test(r.message)).length;
+    expect({ compared, blocked }).toEqual({ compared: 5, blocked: 25 });
+
+    const right = await otp.verifyStoredOtp(p, '482913');
+    expect(right).toEqual({ success: false, message: expect.stringMatching(/Too many wrong attempts/) });
+    const row = await db.query('SELECT attempts FROM otp_codes WHERE phone = $1', [p]);
+    expect(Number(row.rows[0].attempts)).toBe(5);
+  });
+
+  // S7: a copy of otp_codes alone no longer gives the code away.
+  it('the stored hash is keyed — not the plain sha256 of phone:code', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const crypto = require('crypto');
+    const p = phone();
+    await otp.persistOtp(p, '482913', 'sms', null);
+    const row = await db.query('SELECT code_hash FROM otp_codes WHERE phone = $1', [p]);
+    expect(row.rows[0].code_hash).not.toBe(crypto.createHash('sha256').update(`${p}:482913`).digest('hex'));
+    expect(otp.otpCodeMatches(p, '482913', row.rows[0].code_hash)).toBe(true);
+  });
 });

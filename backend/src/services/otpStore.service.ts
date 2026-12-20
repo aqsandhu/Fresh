@@ -113,8 +113,37 @@ export async function ensureOtpTable(): Promise<boolean> {
   }
 }
 
+/**
+ * Keyed hash of a code (S7, 8 Dec 2026). A plain sha256(phone:code) of a
+ * 6-digit code is undone in a second by trying all 1,000,000 codes — anyone
+ * who could read otp_codes (a backup, a leaked DB login) could have signed in
+ * as any number with a live code. Now an HMAC with a key that lives only in
+ * the server's environment (OTP_HASH_SECRET, else derived from JWT_SECRET):
+ * the table alone tells nothing.
+ */
+function otpHashKey(): Buffer {
+  const secret = process.env.OTP_HASH_SECRET || process.env.JWT_SECRET || 'dev-only-otp-hash-key';
+  return crypto.createHash('sha256').update(`freshbazar-otp-v2:${secret}`).digest();
+}
+
 function hashCode(phone: string, code: string): string {
+  return crypto.createHmac('sha256', otpHashKey()).update(`${phone}:${code}`).digest('hex');
+}
+
+/** The pre-S7 unkeyed hash — only so a code sent in the minutes before the deploy still works. */
+function legacyHashCode(phone: string, code: string): string {
   return crypto.createHash('sha256').update(`${phone}:${code}`).digest('hex');
+}
+
+function sameHex(storedHex: string, candidateHex: string): boolean {
+  const a = Buffer.from(String(storedHex || ''), 'hex');
+  const b = Buffer.from(candidateHex, 'hex');
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+}
+
+/** Exported for tests. */
+export function otpCodeMatches(phone: string, code: string, storedHash: string): boolean {
+  return sameHex(storedHash, hashCode(phone, code)) || sameHex(storedHash, legacyHashCode(phone, code));
 }
 
 export type OtpSendGate =
@@ -255,6 +284,20 @@ export async function cancelOtpSend(reservationId: string): Promise<void> {
   await query(`DELETE FROM otp_codes WHERE id = $1`, [reservationId]).catch(() => undefined);
 }
 
+/**
+ * End every live code of a number now. A verified code normally stays usable
+ * for a short grace window (the PIN-reset flow checks it twice); where one use
+ * must be the last — a password was just changed with it — call this.
+ * The send cooldown and hourly caps count rows by creation time, so they are
+ * not affected.
+ */
+export async function burnOtpCodes(phone: string): Promise<void> {
+  await query(
+    `UPDATE otp_codes SET expires_at = NOW() WHERE phone = $1 AND expires_at > NOW()`,
+    [phone]
+  ).catch(() => undefined);
+}
+
 /** A fresh random 6-digit code — not yet persisted (see persistOtp). */
 export function generateOtpCode(): string {
   return crypto.randomInt(0, 1000000).toString().padStart(6, '0');
@@ -285,6 +328,13 @@ export async function persistOtp(
 /**
  * Check a submitted code against the latest unexpired code for the phone.
  * Single-use, with a short grace window for the two-step PIN-reset flow.
+ *
+ * S3 (8 Dec 2026): the try is COUNTED FIRST, in one atomic UPDATE, and only
+ * then compared. Before, the code was compared first and a miss counted
+ * after: 300 guesses sent at the same moment were ALL compared (each saw
+ * "0 tries used") — the right one among them signed in although the limit is
+ * 5. Now at most OTP_MAX_ATTEMPTS guesses are ever compared per code; a right
+ * code gives its counted try back (the PIN-reset flow checks it twice).
  */
 export async function verifyStoredOtp(
   phone: string,
@@ -294,46 +344,35 @@ export async function verifyStoredOtp(
     return { success: false, message: 'Verification is temporarily unavailable. Please try again.' };
   }
 
-  const result = await query<{
-    id: string;
-    code_hash: string;
-    attempts: number;
-    verified_at: Date | null;
-  }>(
-    `SELECT id, code_hash, attempts, verified_at
-       FROM otp_codes
-      WHERE phone = $1 AND expires_at > NOW()
-      ORDER BY created_at DESC
-      LIMIT 1`,
-    [phone]
+  // Concurrent updates of the row wait on its lock and re-check
+  // `attempts < max` on the new value — never more than max succeed.
+  const reserved = await query<{ id: string; code_hash: string; verified_at: Date | null }>(
+    `UPDATE otp_codes
+        SET attempts = attempts + 1
+      WHERE id = (
+              SELECT id FROM otp_codes
+               WHERE phone = $1 AND expires_at > NOW()
+               ORDER BY created_at DESC
+               LIMIT 1
+            )
+        AND attempts < $2
+      RETURNING id, code_hash, verified_at`,
+    [phone, OTP_MAX_ATTEMPTS]
   );
 
-  if (result.rows.length === 0) {
-    return { success: false, message: 'Code expired or not found. Please request a new one.' };
-  }
-
-  const row = result.rows[0];
-
-  if (row.attempts >= OTP_MAX_ATTEMPTS) {
-    return { success: false, message: 'Too many wrong attempts. Please request a new code.' };
-  }
-
-  const matches = crypto.timingSafeEqual(
-    Buffer.from(row.code_hash, 'hex'),
-    Buffer.from(hashCode(phone, code), 'hex')
-  );
-
-  if (!matches) {
-    const consumed = await query(
-      `UPDATE otp_codes
-          SET attempts = attempts + 1
-        WHERE id = $1 AND attempts < $2 AND verified_at IS NULL
-        RETURNING attempts`,
-      [row.id, OTP_MAX_ATTEMPTS]
+  if (reserved.rows.length === 0) {
+    const live = await query(
+      `SELECT 1 FROM otp_codes WHERE phone = $1 AND expires_at > NOW() LIMIT 1`,
+      [phone]
     );
-    if (consumed.rows.length === 0) {
-      return { success: false, message: 'Too many wrong attempts. Please request a new code.' };
-    }
+    return live.rows.length > 0
+      ? { success: false, message: 'Too many wrong attempts. Please request a new code.' }
+      : { success: false, message: 'Code expired or not found. Please request a new one.' };
+  }
+
+  const row = reserved.rows[0];
+
+  if (!otpCodeMatches(phone, code, row.code_hash)) {
     return { success: false, message: 'Invalid OTP. Please try again.' };
   }
 
@@ -342,9 +381,15 @@ export async function verifyStoredOtp(
     if (ageSec > REVERIFY_GRACE_SECONDS) {
       return { success: false, message: 'Code already used. Please request a new one.' };
     }
-    return { success: true, message: 'OTP verified' };
   }
 
-  await query(`UPDATE otp_codes SET verified_at = NOW() WHERE id = $1`, [row.id]);
+  // Right code: mark it used (first time) and give the counted try back.
+  await query(
+    `UPDATE otp_codes
+        SET verified_at = COALESCE(verified_at, NOW()),
+            attempts = GREATEST(attempts - 1, 0)
+      WHERE id = $1`,
+    [row.id]
+  );
   return { success: true, message: 'OTP verified' };
 }

@@ -27,6 +27,7 @@ import swaggerSpec, { setupSwagger } from './config/swagger';
 import pool, { testConnection, closePool } from './config/database';
 import { metricsMiddleware, metricsAuthorized, renderMetrics } from './utils/metrics';
 import { findPendingMigrations } from './utils/pendingMigrations';
+import { findOpenTables } from './utils/rowLevelSecurity';
 import { addRoutesToSpec, listExpressRoutes } from './config/openapiRoutes';
 import { bootstrapAdmin } from './scripts/bootstrapAdmin';
 import { ensureStorageBucket } from './config/storage';
@@ -510,6 +511,20 @@ const startServer = async () => {
             `${pending.length} database migration(s) are NOT applied: ${pending.slice(0, 5).join(', ')}${pending.length > 5 ? ', …' : ''}. ` +
               'Run "pnpm --filter @freshbazar/backend migrate:sql" — screens that use the new tables/columns fail until then.'
           );
+        }
+        // S4: every public table must have Row Level Security (default-deny).
+        // The migration runner switches it on; an open table here means the
+        // runner has not run since that table appeared.
+        try {
+          const open = await findOpenTables((text) => dbQuery(text));
+          if (open.length > 0) {
+            logger.error(
+              `${open.length} database table(s) have Row Level Security OFF (open to the Supabase REST API): ${open.slice(0, 8).join(', ')}. ` +
+                'Run "pnpm --filter @freshbazar/backend migrate:sql" — it switches RLS on.'
+            );
+          }
+        } catch (err) {
+          logger.warn('Could not check Row Level Security on the tables', { err });
         }
         if (process.env.SCHEMA_SELF_HEAL === 'true') {
         await ensurePinColumns();

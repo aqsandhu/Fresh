@@ -26,7 +26,8 @@ const router = Router();
 const loginLimiter = createRateLimiter(
   15 * 60 * 1000,
   20,
-  'Too many login attempts. Please try again later.'
+  'Too many login attempts. Please try again later.',
+  'ocp-login'
 );
 
 router.post('/login', loginLimiter, loginOcp);

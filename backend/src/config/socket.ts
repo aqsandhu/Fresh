@@ -5,7 +5,7 @@
 import { asCaughtError } from '../utils/caughtError';
 import { Server } from 'socket.io';
 import { createServer } from 'http';
-import { verifySocketToken } from './jwt';
+import { verifySocketToken, isAdminRole, ADMIN_SCOPE } from './jwt';
 import { query } from './database';
 import logger from '../utils/logger';
 import { isCorsOriginAllowed } from '../utils/corsOrigins';
@@ -151,6 +151,12 @@ export const initializeSocket = (httpServer: ReturnType<typeof createServer>) =>
       const user = userResult.rows[0];
       if (!user || user.status !== 'active') {
         throw new Error('Account is not active');
+      }
+      // Rooms follow the role in the DATABASE. An admin account must therefore
+      // also hold an admin-panel token (S1): a customer token minted before the
+      // account was made an admin must not open the admin rooms.
+      if (isAdminRole(user.role) && decoded.scope !== ADMIN_SCOPE) {
+        throw new Error('Admin accounts must sign in through the admin panel');
       }
 
       if (user.role === 'rider') {

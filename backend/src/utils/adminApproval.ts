@@ -15,6 +15,7 @@ import { hasApprovalValueLog } from '../config/controlsSchema';
 import { TODAY_SQL, localDate } from './businessTime';
 import { query as autocommitQuery } from '../config/database';
 import { QueuedForApproval, approvalReplayOf, enqueueApproval } from './approvalQueue';
+import { resolveCityScope } from './cityScope';
 
 /** Approval code from the approver's own phone: valid this long, this many wrong tries. */
 export const APPROVAL_CODE_TTL_SECONDS = 180;
@@ -28,10 +29,15 @@ export const APPROVAL_CODE_MAX_ATTEMPTS = 5;
 const passwordsAllowed = (): boolean => process.env.APPROVAL_PASSWORDS === 'on';
 
 /**
- * Does this 6-digit code match one of the approver's open codes? A match is
- * marked used INSIDE the caller's transaction (a failed action leaves the code
- * unused). A miss counts a wrong try OUTSIDE it — the caller's rollback must
- * not wipe the count, or codes could be guessed without limit.
+ * Does this 6-digit code match one of the approver's open codes?
+ *
+ * S3 (8 Dec 2026): the try is COUNTED BEFORE the code is compared, in one
+ * atomic UPDATE (`attempts < max` is re-checked row by row under the row
+ * lock). The old order — read the open codes, compare, then count a miss —
+ * let guesses sent at the same moment all be compared while every one of them
+ * still saw "0 tries used". The count runs OUTSIDE the caller's transaction so
+ * the caller's rollback cannot wipe it. A match is marked used INSIDE the
+ * caller's transaction (a failed action leaves the code unused).
  */
 async function useApprovalCode(
   client: Pick<PoolClient, 'query'>,
@@ -41,22 +47,20 @@ async function useApprovalCode(
   usedFor: string
 ): Promise<boolean> {
   if (!/^\d{6}$/.test(code)) return false;
-  let open: { rows: Array<{ id: string; code_hash: string }> };
+  let reserved: { rows: Array<{ id: string; code_hash: string }> };
   try {
-    open = await client.query(
-      `SELECT id, code_hash FROM approval_codes
+    reserved = await autocommitQuery(
+      `UPDATE approval_codes SET attempts = attempts + 1
         WHERE approver_id = $1 AND used_at IS NULL AND expires_at > NOW() AND attempts < $2
-        ORDER BY created_at DESC LIMIT 3`,
+        RETURNING id, code_hash`,
       [approverId, APPROVAL_CODE_MAX_ATTEMPTS]
     );
   } catch (err) {
     if ((err as { code?: string }).code === '42P01') return false; // migration 66 not applied yet
     throw err;
   }
-  for (const row of open.rows) {
+  for (const row of reserved.rows) {
     if (await bcrypt.compare(code, row.code_hash)) {
-      // Atomic single use (no row lock is taken above: a lock would make the
-      // wrong-try counter below wait on this very transaction).
       const taken = await client.query(
         `UPDATE approval_codes SET used_at = NOW(), used_by = $2, used_for = $3
           WHERE id = $1 AND used_at IS NULL AND expires_at > NOW() RETURNING id`,
@@ -64,9 +68,6 @@ async function useApprovalCode(
       );
       return (taken.rowCount ?? 0) > 0;
     }
-  }
-  if (open.rows.length > 0) {
-    await autocommitQuery(`UPDATE approval_codes SET attempts = attempts + 1 WHERE id = ANY($1::uuid[])`, [open.rows.map((r) => r.id)]).catch(() => undefined);
   }
   return false;
 }
@@ -77,10 +78,43 @@ export const APPROVAL_VALUE_THRESHOLD = Math.max(
   Number(process.env.APPROVAL_VALUE_THRESHOLD || process.env.STOCK_APPROVAL_VALUE_THRESHOLD || 5000)
 );
 
+interface ApproverRow {
+  id: string;
+  role: string;
+  password_hash: string | null;
+  city_id: string | null;
+  can_decide: boolean;
+}
+
 /**
- * Verify a SECOND active admin (phone + password) who is NOT the acting admin.
- * Returns the approver's user id. Throws { http } on any failure. The password
- * is only bcrypt-compared — never logged or returned.
+ * S2 (8 Dec 2026): may this admin approve THIS entry? The approvals page
+ * already demanded both rules; the approval-code path checked neither, so two
+ * junior staff (or another city's admin) could approve each other's
+ * refunds / waste / conversions. Same rules as the approvals page now:
+ *   - super admin: always;
+ *   - otherwise the 'approvals.decide' permission, AND
+ *   - the approver's city is the city the entry is made in (when the entry
+ *     has one; a super admin working on "All cities" may be approved by any
+ *     admin who holds approvals.decide).
+ * Returns the reason to refuse, or null.
+ */
+async function approverRefusal(req: Request, approver: ApproverRow): Promise<string | null> {
+  if (approver.role === 'super_admin') return null;
+  if (!approver.can_decide) {
+    return 'This admin is not allowed to approve entries. Ask your city admin (or the super admin) for the approval code.';
+  }
+  const scope = req.cityScope ?? (await resolveCityScope(req));
+  if (scope.cityId && approver.city_id !== scope.cityId) {
+    return 'This admin belongs to another city. Ask the admin of this city (or the super admin) for the approval code.';
+  }
+  return null;
+}
+
+/**
+ * Verify a SECOND active admin (phone + approval code) who is NOT the acting
+ * admin and who may approve this entry (approverRefusal). Returns the
+ * approver's user id. Throws { http } on any failure. The code / password is
+ * only compared — never logged or returned.
  */
 export async function verifySecondApprover(
   client: Pick<PoolClient, 'query'>,
@@ -96,19 +130,34 @@ export async function verifySecondApprover(
   } catch {
     throw Object.assign(new Error('Enter a valid approver phone number.'), { http: 400 });
   }
+  // An approver is a live admin: active user, admin role AND an active
+  // admins row (the same gate as every admin request — verifyAdminActive).
   const u = await client.query(
-    `SELECT id, password_hash
-       FROM users
-      WHERE phone = $1
-        AND role IN ('admin', 'super_admin')
-        AND status = 'active'
-        AND deleted_at IS NULL
+    `SELECT u.id, u.role, u.password_hash,
+            COALESCE(r.city_id, (SELECT sc.id FROM service_cities sc WHERE LOWER(sc.name) = LOWER(r.city) LIMIT 1)) AS city_id,
+            EXISTS (
+              SELECT 1 FROM admin_role_permissions rp
+                JOIN permissions p ON p.id = rp.permission_id
+               WHERE rp.role_id = u.admin_role_id AND p.code = 'approvals.decide'
+            ) AS can_decide
+       FROM users u
+       JOIN admins a ON a.user_id = u.id AND a.is_active IS TRUE
+       LEFT JOIN admin_roles r ON r.id = u.admin_role_id
+      WHERE u.phone = $1
+        AND u.role IN ('admin', 'super_admin')
+        AND u.status = 'active'
+        AND u.deleted_at IS NULL
       LIMIT 1`,
     [normalizedPhone]
   );
-  const approver = u.rows[0];
+  const approver = u.rows[0] as ApproverRow | undefined;
   if (approver && approver.id === req.user.id) {
     throw Object.assign(new Error('A different active admin must approve this action.'), { http: 400 });
+  }
+  // Checked BEFORE the code, so a code is never used up by someone who may not approve.
+  if (approver) {
+    const refusal = await approverRefusal(req, approver);
+    if (refusal) throw Object.assign(new Error(refusal), { http: 400 });
   }
   // 1) An approval code the approver made on their own phone.
   if (approver && (await useApprovalCode(client, approver.id, password.trim(), req.user.id, usedFor))) {

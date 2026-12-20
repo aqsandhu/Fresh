@@ -6,14 +6,16 @@
 // account for an exponentially increasing window after each round of failures,
 // regardless of source IP.
 //
-// State lives in Redis when REDIS_URL is set, so the lockout survives process
-// restarts and is shared across instances (Render free tier sleeps/restarts
-// frequently — an in-memory-only counter resets on every wake, letting an
-// attacker keep guessing). When Redis is unavailable we fall back to an
-// in-memory Map so single-instance deployments still get protection.
+// State lives in Redis when REDIS_URL is set; otherwise in Postgres
+// (auth_lockouts, migration 77 — S5, 8 Dec 2026), so the lockout survives
+// restarts and deploys (Render restarts often — an in-memory-only counter
+// reset on every restart, letting an attacker keep guessing). Server memory is
+// used only while the table is missing or a database call fails.
 
 import { getRedisClient } from './redis';
+import { query } from './database';
 import logger from '../utils/logger';
+import { postgresAuthStateEnabled, hashedStateKey, isMissingTable } from './authStateStore';
 
 export const PIN_FAIL_THRESHOLD = 5;
 export const PIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
@@ -51,6 +53,64 @@ function ttlMs(_entry: PinLockoutEntry, _now: number): number {
   return PIN_LOCKOUT_MAX_MS;
 }
 
+// ── Postgres store (no Redis) ───────────────────────────────────────────────
+let pgTableMissing = false;
+let lastSweepAt = 0;
+
+/** Runs a Postgres step; undefined = not available (caller uses memory). */
+async function pgStep<T>(step: () => Promise<T>): Promise<T | undefined> {
+  if (pgTableMissing || !postgresAuthStateEnabled()) return undefined;
+  try {
+    return await step();
+  } catch (err) {
+    if (isMissingTable(err)) {
+      pgTableMissing = true;
+      logger.error('auth_lockouts table missing — run the migrations (77). Lockouts are kept in server memory until then.');
+    } else {
+      logger.warn('PIN lockout Postgres step failed — using in-memory fallback', { err });
+    }
+    return undefined;
+  }
+}
+
+async function pgRead(phone: string): Promise<{ found: boolean; entry: PinLockoutEntry | null } | undefined> {
+  return pgStep(async () => {
+    const r = await query(
+      'SELECT entry FROM auth_lockouts WHERE key = $1 AND expires_at > NOW()',
+      [hashedStateKey(phone)]
+    );
+    const raw = r.rows[0]?.entry;
+    if (!raw) return { found: true, entry: null };
+    return { found: true, entry: (typeof raw === 'string' ? JSON.parse(raw) : raw) as PinLockoutEntry };
+  });
+}
+
+async function pgWrite(phone: string, entry: PinLockoutEntry, ttl: number): Promise<boolean> {
+  const ok = await pgStep(async () => {
+    await query(
+      `INSERT INTO auth_lockouts (key, entry, expires_at)
+       VALUES ($1, $2::jsonb, NOW() + ($3 || ' milliseconds')::interval)
+       ON CONFLICT (key) DO UPDATE SET entry = EXCLUDED.entry, expires_at = EXCLUDED.expires_at`,
+      [hashedStateKey(phone), JSON.stringify(entry), String(Math.ceil(ttl))]
+    );
+    // Housekeeping at most every 10 minutes.
+    if (Date.now() - lastSweepAt > 10 * 60 * 1000) {
+      lastSweepAt = Date.now();
+      query('DELETE FROM auth_lockouts WHERE expires_at < NOW()').catch(() => undefined);
+    }
+    return true;
+  });
+  return ok === true;
+}
+
+async function pgRemove(phone: string): Promise<boolean> {
+  const ok = await pgStep(async () => {
+    await query('DELETE FROM auth_lockouts WHERE key = $1', [hashedStateKey(phone)]);
+    return true;
+  });
+  return ok === true;
+}
+
 async function readRaw(phone: string): Promise<PinLockoutEntry | null> {
   const redis = getRedisClient();
   if (redis) {
@@ -60,6 +120,9 @@ async function readRaw(phone: string): Promise<PinLockoutEntry | null> {
     } catch (err) {
       logger.warn('PIN lockout Redis read failed — using in-memory fallback', { err });
     }
+  } else {
+    const fromPg = await pgRead(phone);
+    if (fromPg) return fromPg.entry;
   }
   return memory.get(phone) ?? null;
 }
@@ -79,6 +142,8 @@ async function writeRaw(phone: string, entry: PinLockoutEntry, now: number): Pro
     } catch (err) {
       logger.warn('PIN lockout Redis write failed — using in-memory fallback', { err });
     }
+  } else if (await pgWrite(phone, entry, ttlMs(entry, now))) {
+    return;
   }
   memory.set(phone, entry);
 }
@@ -92,6 +157,9 @@ async function remove(phone: string): Promise<void> {
     } catch (err) {
       logger.warn('PIN lockout Redis delete failed — using in-memory fallback', { err });
     }
+  } else if (await pgRemove(phone)) {
+    memory.delete(phone);
+    return;
   }
   memory.delete(phone);
 }
@@ -123,9 +191,9 @@ export async function getPinLockoutState(phone: string): Promise<PinLockoutEntry
 // ── One step at a time per account (B39) ────────────────────────────────────
 // Read-then-write on the store let simultaneous requests overwrite each other
 // and all pass the lock check. Every change for one key now runs in order
-// inside this server (memory store and Redis alike). Several servers sharing
-// one Redis would need an atomic script — today there is one server and no
-// REDIS_URL (render.yaml).
+// inside this server (memory, Postgres and Redis stores alike). Several
+// servers sharing one store would need a database-side lock — today there is
+// one server (render.yaml).
 const queues = new Map<string, Promise<unknown>>();
 function oneAtATime<T>(key: string, step: () => Promise<T>): Promise<T> {
   const before = queues.get(key) ?? Promise.resolve();

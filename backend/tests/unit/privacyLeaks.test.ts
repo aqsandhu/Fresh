@@ -113,6 +113,29 @@ describe('error tracker (Sentry) sees the shape, not the content', () => {
     expect(JSON.stringify(b)).not.toContain('EAAG-secret');
     expect(b.data.method).toBe('POST');
   });
+
+  // The SMS gateway URL carries the SMS account's password / API key under
+  // names the by-name redaction does not know ("hash", "pass") and the code.
+  const SMS_URL = 'https://api.veevotech.com/v3/sendsms?hash=9f8e7d6c5b4a&receivernum=%2B923001234567&textmessage=Your%20code%20is%20482913&pass=Hunter22';
+
+  it('an SMS-gateway breadcrumb keeps only the parameter names', () => {
+    const b = scrubSentryBreadcrumb({ category: 'http', message: `GET ${SMS_URL}`, data: { url: SMS_URL, 'http.query': SMS_URL.split('?')[1] } });
+    const text = JSON.stringify(b);
+    expect(text).not.toMatch(/9f8e7d6c5b4a|482913|Hunter22|3001234567/);
+    expect(b.data.url).toBe('https://api.veevotech.com/v3/sendsms?hash=[removed]&receivernum=[removed]&textmessage=[removed]&pass=[removed]');
+  });
+
+  it('a performance span of the SMS call carries no code or credential', () => {
+    const { scrubSentryTransaction } = jest.requireActual('../../src/config/sentry');
+    const tx = scrubSentryTransaction({
+      type: 'transaction',
+      spans: [{ description: `GET ${SMS_URL}`, data: { 'url.full': SMS_URL, 'url.query': SMS_URL.split('?')[1], 'http.method': 'GET' } }],
+      contexts: { trace: { data: { 'http.url': SMS_URL } } },
+    });
+    const text = JSON.stringify(tx);
+    expect(text).not.toMatch(/9f8e7d6c5b4a|482913|Hunter22|3001234567/);
+    expect(tx.spans[0].data['http.method']).toBe('GET');
+  });
 });
 
 describe('404', () => {

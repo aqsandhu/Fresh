@@ -4,7 +4,7 @@ import { asCaughtError } from '../../utils/caughtError';
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { query, withTransaction } from '../../config/database';
-import { verifyRefreshToken, generateSocketToken } from '../../config/jwt';
+import { verifyRefreshToken, generateSocketToken, ADMIN_SCOPE } from '../../config/jwt';
 import { issueTokenPair, rotateRefreshToken } from '../../utils/authTokens';
 import { isRefreshTokenAllowed, revokeRefreshToken, revokeAllUserRefreshTokens } from '../../services/refreshToken.service';
 import { asyncHandler } from '../../middleware';
@@ -32,7 +32,7 @@ import {
   setSessionCookies,
   clearSessionCookies,
 } from '../../utils/authCookies';
-import { SALT_ROUNDS, attachAuthCookies, authSuccess, respondAccountLocked, DUMMY_PIN_HASH } from './shared';
+import { SALT_ROUNDS, attachAuthCookies, authSuccess, respondAccountLocked, DUMMY_PIN_HASH, staffSignInRefusal } from './shared';
 
 // ============================================================================
 // LEGACY: Password-based login (kept for admin/rider compatibility)
@@ -86,6 +86,14 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
 
   // Correct password — reset the brute-force counter.
   await clearPinFailures(lockKey);
+
+  // S1: this public password sign-in gave an admin a full admin session with
+  // no second step. Staff sign in from the admin panel / rider app only.
+  const staffRefusal = staffSignInRefusal(user.role);
+  if (staffRefusal) {
+    logger.warn('Customer password sign-in refused for a staff account', { userId: user.id, role: user.role });
+    return errorResponse(res, staffRefusal, 403);
+  }
 
   const tokens = await issueTokenPair(user.id, user.phone, user.role);
   attachAuthCookies(res, tokens);
@@ -231,11 +239,13 @@ export const refreshToken = asyncHandler(async (req: Request, res: Response) => 
       return unauthorizedResponse(res, 'Account is not active');
     }
 
+    // Only a refresh token from the admin sign-in renews an admin session (S1).
     const tokens = await rotateRefreshToken(
       user.id,
       user.phone,
       user.role,
-      refreshTokenValue
+      refreshTokenValue,
+      decoded.scope === ADMIN_SCOPE
     );
     // Admin panel (cookie mode) and website each get their own cookies back.
     setSessionCookies(req, res, tokens);
@@ -298,7 +308,8 @@ export const getSocketToken = asyncHandler(async (req: Request, res: Response) =
   if (!req.user) {
     return unauthorizedResponse(res, 'Authentication required');
   }
-  const token = generateSocketToken(req.user.userId, req.user.phone, req.user.role);
+  // An admin session's socket token keeps the admin scope (S1); others never get it.
+  const token = generateSocketToken(req.user.userId, req.user.phone, req.user.role, req.user.scope);
   successResponse(res, { token }, 'Socket token issued');
 });
 

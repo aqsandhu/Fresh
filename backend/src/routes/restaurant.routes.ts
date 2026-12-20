@@ -31,12 +31,14 @@ const router = Router();
 const registerLimiter = createRateLimiter(
   60 * 60 * 1000,
   10,
-  'Too many registration attempts. Please try again later.'
+  'Too many registration attempts. Please try again later.',
+  'restaurant-register'
 );
 const loginLimiter = createRateLimiter(
   15 * 60 * 1000,
   20,
-  'Too many login attempts. Please try again later.'
+  'Too many login attempts. Please try again later.',
+  'restaurant-login'
 );
 
 router.post('/register', registerLimiter, validate(restaurantSchemas.register), registerRestaurant);

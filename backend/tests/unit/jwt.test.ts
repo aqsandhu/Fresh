@@ -11,6 +11,9 @@ import {
   verifyAccessToken,
   verifyRefreshToken,
   generateTokenPair,
+  generateAdminTokenPair,
+  generateSocketToken,
+  verifySocketToken,
   decodeToken,
   getTokenExpiry,
 } from '@/config/jwt';
@@ -289,18 +292,50 @@ describe('JWT Token Management', () => {
     const secret = process.env.JWT_SECRET as string;
 
     it('refuses a token signed with another algorithm even with the right secret', () => {
-      const hs512 = jwt.sign({ userId: mockUserId, phone: mockPhone, role: 'admin' }, secret, { algorithm: 'HS512' });
+      const hs512 = jwt.sign({ userId: mockUserId, phone: mockPhone, role: 'admin', scope: 'admin' }, secret, { algorithm: 'HS512' });
       expect(() => verifyAccessToken(hs512)).toThrow();
     });
 
     it('refuses an unsigned (alg none) token', () => {
-      const none = jwt.sign({ userId: mockUserId, phone: mockPhone, role: 'super_admin' }, '', { algorithm: 'none' });
+      const none = jwt.sign({ userId: mockUserId, phone: mockPhone, role: 'super_admin', scope: 'admin' }, '', { algorithm: 'none' });
       expect(() => verifyAccessToken(none)).toThrow();
     });
 
     it('refuses a refresh-type token signed with the access secret', () => {
       const t = jwt.sign({ userId: mockUserId, phone: mockPhone, role: 'customer', type: 'refresh' }, secret);
       expect(() => verifyAccessToken(t)).toThrow(/Portal tokens|not valid/);
+    });
+  });
+  // ============================================================================
+  // Security check S1 (8 Dec 2026): the customer sign-in used to hand out full
+  // admin tokens. An admin / super-admin token is now valid only when the admin
+  // sign-in stamped scope 'admin' on it.
+  describe('admin tokens must come from the admin sign-in', () => {
+    const secret = process.env.JWT_SECRET as string;
+
+    it.each(['admin', 'super_admin'])('refuses a %s token without the admin scope', (role) => {
+      const plain = generateAccessToken(mockUserId, mockPhone, role as any);
+      expect(() => verifyAccessToken(plain)).toThrow(/admin panel/);
+      const forged = jwt.sign({ userId: mockUserId, phone: mockPhone, role, scope: 'customer' }, secret);
+      expect(() => verifyAccessToken(forged)).toThrow(/admin panel/);
+    });
+
+    it('accepts the admin sign-in pair and stamps the scope on both tokens', () => {
+      const pair = generateAdminTokenPair(mockUserId, mockPhone, 'super_admin' as any);
+      expect(verifyAccessToken(pair.accessToken).scope).toBe('admin');
+      expect((jwt.decode(pair.refreshToken) as any).scope).toBe('admin');
+    });
+
+    it('leaves customer and rider tokens alone', () => {
+      for (const role of ['customer', 'rider']) {
+        expect(verifyAccessToken(generateAccessToken(mockUserId, mockPhone, role as any)).role).toBe(role);
+      }
+    });
+
+    it('applies the same rule to socket tokens', () => {
+      expect(() => verifySocketToken(generateSocketToken(mockUserId, mockPhone, 'admin' as any))).toThrow(/admin panel/);
+      expect(verifySocketToken(generateSocketToken(mockUserId, mockPhone, 'admin' as any, 'admin')).role).toBe('admin');
+      expect(verifySocketToken(generateSocketToken(mockUserId, mockPhone, 'customer' as any)).role).toBe('customer');
     });
   });
 });

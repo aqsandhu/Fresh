@@ -57,16 +57,62 @@ export function scrubSentryEvent<T extends Sentry.Event>(event: T): T {
   return event;
 }
 
+/**
+ * Outgoing calls put credentials in the query string: the SMS gateway gets the
+ * SMS account's user + password / API key ("hash", "pass", "key" — names the
+ * by-name redaction does not know) AND the one-time code in the message. For
+ * outgoing calls only the parameter NAMES leave the server.
+ */
+function keysOnlyQuery(query: string): string {
+  return [...new URLSearchParams(query.replace(/^\?/, '')).keys()]
+    .map((k) => `${encodeURIComponent(k)}=[removed]`)
+    .join('&');
+}
+
+export function outgoingUrlForTracker(url: string): string {
+  if (!url) return url;
+  const i = url.indexOf('?');
+  if (i < 0) return redactString(url);
+  return `${redactString(url.slice(0, i))}?${keysOnlyQuery(url.slice(i + 1))}`;
+}
+
+const SPAN_URL_KEYS = ['url', 'http.url', 'url.full', 'http.target', 'url.query', 'http.query'];
+
+/** Performance spans of outgoing calls carry the same URL (description + attributes). */
+function scrubSpan<S extends { description?: string; data?: Record<string, unknown> }>(span: S): S {
+  const out = { ...span };
+  if (out.description) out.description = outgoingUrlForTracker(out.description);
+  if (out.data) {
+    const data = { ...out.data };
+    for (const k of SPAN_URL_KEYS) {
+      if (typeof data[k] === 'string') {
+        data[k] = k.endsWith('query') ? keysOnlyQuery(data[k] as string) : outgoingUrlForTracker(data[k] as string);
+      }
+    }
+    out.data = data;
+  }
+  return out;
+}
+
+export function scrubSentryTransaction<T extends Sentry.Event>(event: T): T {
+  const scrubbed = scrubSentryEvent(event);
+  if (scrubbed.spans) scrubbed.spans = scrubbed.spans.map((s) => scrubSpan(s as never));
+  const trace = scrubbed.contexts?.trace as { data?: Record<string, unknown> } | undefined;
+  if (trace?.data) trace.data = scrubSpan({ data: trace.data }).data;
+  return scrubbed;
+}
+
 export function scrubSentryBreadcrumb(b: Sentry.Breadcrumb): Sentry.Breadcrumb {
   let data = b.data ? (redactLogValue(b.data) as Record<string, unknown>) : undefined;
   if (data) {
-    // Outgoing HTTP calls (WhatsApp, Firebase, storage) carry their URL here.
-    if (typeof data.url === 'string') data = { ...data, url: redactUrl(data.url, true) };
-    if (typeof data['http.query'] === 'string') data = { ...data, 'http.query': redactQueryString(data['http.query'] as string, true) };
+    // Outgoing HTTP calls (SMS gateway, WhatsApp, Firebase, storage) carry their URL here.
+    if (typeof data.url === 'string') data = { ...data, url: outgoingUrlForTracker(data.url) };
+    if (typeof data['http.query'] === 'string') data = { ...data, 'http.query': keysOnlyQuery(data['http.query'] as string) };
   }
+  const outgoing = b.category === 'http' || b.category === 'fetch' || b.type === 'http';
   return {
     ...b,
-    ...(b.message ? { message: redactUrl(b.message, true) } : {}),
+    ...(b.message ? { message: outgoing ? outgoingUrlForTracker(b.message) : redactUrl(b.message, true) } : {}),
     ...(data ? { data } : {}),
   };
 }
@@ -94,7 +140,7 @@ export const initSentry = (): void => {
       attachStacktrace: true,
       sendDefaultPii: false,
       beforeSend: (event) => scrubSentryEvent(event),
-      beforeSendTransaction: (event) => scrubSentryEvent(event),
+      beforeSendTransaction: (event) => scrubSentryTransaction(event),
       beforeBreadcrumb: (breadcrumb) => scrubSentryBreadcrumb(breadcrumb),
     });
 

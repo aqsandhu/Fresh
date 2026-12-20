@@ -20,6 +20,7 @@ import path from 'path';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
 import { buildSslConfig } from '../config/dbSsl';
+import { lockOpenTables } from '../utils/rowLevelSecurity';
 
 dotenv.config();
 
@@ -145,6 +146,21 @@ function stripTopLevelTransactionStatements(sql: string): string {
   return kept.join('\n');
 }
 
+/**
+ * After every run: Row Level Security on for every public table (S4). A table
+ * added by a migration — or by any other means — without RLS would otherwise
+ * be open to Supabase's REST API. Migration 76's event trigger does this at
+ * CREATE time where the database allows event triggers; this covers the rest.
+ */
+async function lockEveryTable(pool: Pool): Promise<void> {
+  const { locked, failed } = await lockOpenTables((text, params) => pool.query(text, params as unknown[]));
+  for (const table of locked) console.log(`RLS on     ${table}`);
+  for (const f of failed) console.warn(`RLS FAILED ${f.table}: ${f.error}`);
+  if (failed.length > 0) {
+    console.warn(`${failed.length} table(s) are still open to the Supabase REST API — switch RLS on for them by hand.`);
+  }
+}
+
 async function main(): Promise<void> {
   const baseline = process.argv.includes('--baseline');
   const connectionString = getConnectionString();
@@ -168,6 +184,7 @@ async function main(): Promise<void> {
 
     if (pending.length === 0) {
       console.log('No pending migrations.');
+      await lockEveryTable(pool);
       return;
     }
 
@@ -207,6 +224,7 @@ async function main(): Promise<void> {
     }
 
     console.log(`Done — ${pending.length} migration(s) applied.`);
+    await lockEveryTable(pool);
   } finally {
     await pool.end().catch(() => undefined);
   }

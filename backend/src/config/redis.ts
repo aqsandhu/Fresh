@@ -15,7 +15,7 @@ export function getRedisClient(): RedisLike | null {
 
   const url = process.env.REDIS_URL;
   if (!url) {
-    logger.info('REDIS_URL not set — rate limiter uses in-memory store');
+    logger.info('REDIS_URL not set — sign-in limits and lockouts are kept in Postgres (other limits in memory)');
     return null;
   }
 

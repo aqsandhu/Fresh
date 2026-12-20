@@ -10,6 +10,8 @@ import crypto from 'crypto';
 import { getRefreshTokenFromRequest } from '../utils/authCookies';
 import logger from '../utils/logger';
 import { captureMessage } from '../config/sentry';
+import { PgRateLimitStore } from '../utils/pgRateLimitStore';
+import { postgresAuthStateEnabled } from '../config/authStateStore';
 
 const isDev = process.env.NODE_ENV !== 'production';
 
@@ -61,8 +63,11 @@ redis?.on('error', (err: Error) => alertRedisDegraded('connection error', err));
  * password-reset, etc. were per-instance in-memory limits — easily reset by
  * a restart and trivially bypassed across multiple instances.
  */
-function makeStore(prefix: string) {
-  if (!redis) return undefined;
+function makeStore(prefix: string, persist = false) {
+  // No Redis: the sign-in limiters (persist = true) count in Postgres so a
+  // restart / deploy no longer hands out a fresh budget (S5, 8 Dec 2026);
+  // traffic limiters stay in memory (load, not accounts).
+  if (!redis) return persist && postgresAuthStateEnabled() ? new PgRateLimitStore(prefix) : undefined;
   return new RedisStore({
     prefix: `rl:${prefix}:`,
     sendCommand: (async (...args: string[]) => {
@@ -78,17 +83,17 @@ function makeStore(prefix: string) {
   });
 }
 
-const authRedisStore = makeStore('auth');
-const registerRedisStore = makeStore('register');
+const authRedisStore = makeStore('auth', true);
+const registerRedisStore = makeStore('register', true);
 const apiRedisStore = makeStore('api');
 const adminRedisStore = makeStore('admin');
 const orderRedisStore = makeStore('order');
 const webhookRedisStore = makeStore('webhook');
-const passwordResetRedisStore = makeStore('pwreset');
+const passwordResetRedisStore = makeStore('pwreset', true);
 const riderLocationRedisStore = makeStore('riderloc');
-const trackingRedisStore = makeStore('tracking');
-const otpRedisStore = makeStore('otp');
-const refreshRedisStore = makeStore('refresh');
+const trackingRedisStore = makeStore('tracking', true);
+const otpRedisStore = makeStore('otp', true);
+const refreshRedisStore = makeStore('refresh', true);
 
 function skipInDev(req: Request): boolean {
   if (!isDev) return false;
@@ -111,8 +116,14 @@ export function userOrIpKey(req: Request): string {
 export async function initRateLimiterStore(): Promise<void> {
   if (!redis) {
     if (!isDev) {
+      if (postgresAuthStateEnabled()) {
+        // S5: sign-in limits + account lockouts count in Postgres (migration
+        // 77) — they survive restarts. Only the traffic limits are in memory.
+        logger.info('No REDIS_URL — sign-in limits and lockouts are kept in Postgres; traffic limits in memory');
+        return;
+      }
       const message =
-        'REDIS_URL not set in production — rate limits and lockouts are per-instance ' +
+        'REDIS_URL not set in production and AUTH_STATE_STORE=memory — rate limits and lockouts are per-instance ' +
         'in-memory (reset on every restart; not shared across instances)';
       logger.warn(message);
       captureMessage(message, 'warning');
@@ -409,7 +420,7 @@ const refreshPerSessionLimiter: RateLimitRequestHandler = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isDev ? 1000 : 20,
   skip: skipInDev,
-  store: makeStore('refresh-session'),
+  store: makeStore('refresh-session', true),
   keyGenerator: refreshSessionKey,
   standardHeaders: true,
   legacyHeaders: false,
@@ -449,14 +460,20 @@ const refreshPerIpLimiter: RateLimitRequestHandler = rateLimit({
 /** Both layers, in order: the wide per-IP ceiling, then the per-session limit. */
 export const refreshRateLimiter: RateLimitRequestHandler[] = [refreshPerIpLimiter, refreshPerSessionLimiter];
 
+/**
+ * A route's own limiter. `persistName` (sign-in / sign-up routes) makes it
+ * count in Redis / Postgres like the auth limiters, so a restart does not reset it.
+ */
 export const createRateLimiter = (
   windowMs: number,
   max: number,
-  message: string
+  message: string,
+  persistName?: string
 ): RateLimitRequestHandler => {
   return rateLimit({
     windowMs,
     max,
+    ...(persistName ? { store: makeStore(persistName, true), passOnStoreError: true } : {}),
     message: {
       success: false,
       message,

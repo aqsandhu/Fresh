@@ -107,6 +107,53 @@ async function generateTicketNumber(): Promise<string> {
 // ============================================================================
 
 /**
+ * Which city's admins handle a complaint (S6, 8 Dec 2026). A complaint with
+ * no city used to go to EVERY city's admin — the customer's name, phone and
+ * message included. Now it always gets a city when one can be told:
+ *   the order's city (or the city on its delivery address) →
+ *   the city the app / website sent (header or query) →
+ *   the city of the customer's latest order → of their newest saved address.
+ * Still none (a brand-new customer with no address or order) → only the super
+ * admin sees it.
+ */
+async function complaintCityId(req: Request, userId: string, orderId: string | null): Promise<string | null> {
+  if (orderId) {
+    const r = await query(
+      `SELECT COALESCE(
+                o.city_id,
+                (SELECT sc.id FROM service_cities sc
+                  WHERE LOWER(sc.name) = LOWER(o.delivery_address_snapshot->>'city') LIMIT 1)
+              ) AS city_id
+         FROM orders o WHERE o.id = $1`,
+      [orderId]
+    );
+    if (r.rows[0]?.city_id) return String(r.rows[0].city_id);
+  }
+  const header = (req.headers['x-city-id'] as string | undefined)?.trim();
+  const sent = header || (await resolvePublicCityId(req).catch(() => null));
+  if (sent && UUID_RE.test(sent)) {
+    const ok = await query('SELECT id FROM service_cities WHERE id = $1', [sent]);
+    if (ok.rows[0]) return String(ok.rows[0].id);
+  }
+  const home = await query(
+    `SELECT COALESCE(
+              (SELECT COALESCE(o.city_id,
+                               (SELECT sc.id FROM service_cities sc
+                                 WHERE LOWER(sc.name) = LOWER(o.delivery_address_snapshot->>'city') LIMIT 1))
+                 FROM orders o
+                WHERE o.user_id = $1 AND o.deleted_at IS NULL
+                ORDER BY o.created_at DESC LIMIT 1),
+              (SELECT sc.id FROM addresses a
+                 JOIN service_cities sc ON LOWER(sc.name) = LOWER(a.city)
+                WHERE a.user_id = $1 AND a.deleted_at IS NULL
+                ORDER BY a.is_default DESC NULLS LAST, a.created_at DESC LIMIT 1)
+            ) AS city_id`,
+    [userId]
+  );
+  return home.rows[0]?.city_id ? String(home.rows[0].city_id) : null;
+}
+
+/**
  * POST /api/complaints
  * Body: { subject, message, category?, orderId? }
  * Files a complaint. When tied to an order it inherits that order's city + rider.
@@ -143,12 +190,9 @@ export const fileComplaint = asyncHandler(async (req: Request, res: Response) =>
       return errorResponse(res, 'You can only file a complaint about your own order.', 403);
     }
     resolvedOrderId = order.id;
-    cityId = order.city_id;
     riderId = order.rider_id;
-  } else {
-    // General complaint — best-effort city from the query/header for routing.
-    cityId = await resolvePublicCityId(req).catch(() => null);
   }
+  cityId = await complaintCityId(req, req.user.id, resolvedOrderId);
 
   // Optional attachments uploaded via multipart (the upload middleware has
   // already pushed each file to storage and set f.url). Capped + gated.
@@ -209,6 +253,12 @@ export const getMyComplaints = asyncHandler(async (req: Request, res: Response) 
 // ADMIN-FACING
 // ============================================================================
 
+/** Not this admin's city: another city's complaint, or (for a city admin) one with no city (S6). */
+function outsideCity(req: Request, complaintCity: string | null, adminCity: string): boolean {
+  if (!complaintCity) return req.user?.role !== 'super_admin';
+  return complaintCity !== adminCity;
+}
+
 /** GET /api/admin/complaints — city-scoped list with optional ?status filter. */
 export const listComplaints = asyncHandler(async (req: Request, res: Response) => {
   if (!(await ensureFeedbackTables())) {
@@ -219,12 +269,15 @@ export const listComplaints = asyncHandler(async (req: Request, res: Response) =
   const where: string[] = ['1=1'];
   const params: unknown[] = [];
 
-  if (!scope.unrestricted && scope.cityId) {
+  // S6: a city admin sees only their city's complaints. A complaint with no
+  // city (rare — see complaintCityId) is the super admin's to route.
+  if (scope.cityId) {
     params.push(scope.cityId);
-    where.push(`(c.city_id = $${params.length} OR c.city_id IS NULL)`);
-  } else if (scope.cityId) {
-    params.push(scope.cityId);
-    where.push(`(c.city_id = $${params.length} OR c.city_id IS NULL)`);
+    where.push(
+      req.user?.role === 'super_admin'
+        ? `(c.city_id = $${params.length} OR c.city_id IS NULL)`
+        : `c.city_id = $${params.length}`
+    );
   }
 
   const status = req.query.status;
@@ -288,7 +341,7 @@ export const getComplaint = asyncHandler(async (req: Request, res: Response) => 
   );
   const row = result.rows[0];
   if (!row) return notFoundResponse(res, 'Complaint not found');
-  if (!scope.unrestricted && scope.cityId && row.city_id && row.city_id !== scope.cityId) {
+  if (!scope.unrestricted && scope.cityId && outsideCity(req, row.city_id, scope.cityId)) {
     return errorResponse(res, 'This complaint belongs to another city.', 403);
   }
 
@@ -342,7 +395,7 @@ export const refundComplaint = asyncHandler(async (req: Request, res: Response) 
   const cRes = await query(`SELECT id, order_id, city_id, user_id, ticket_number FROM complaints WHERE id = $1`, [id]);
   const complaint = cRes.rows[0];
   if (!complaint) return notFoundResponse(res, 'Complaint not found');
-  if (!scope.unrestricted && scope.cityId && complaint.city_id && complaint.city_id !== scope.cityId) {
+  if (!scope.unrestricted && scope.cityId && outsideCity(req, complaint.city_id, scope.cityId)) {
     return errorResponse(res, 'This complaint belongs to another city.', 403);
   }
   if (!complaint.order_id) return errorResponse(res, 'This complaint is not linked to an order.', 400);
@@ -406,7 +459,7 @@ export const updateComplaint = asyncHandler(async (req: Request, res: Response) 
   const existing = await query('SELECT id, city_id, status, user_id, ticket_number, admin_response FROM complaints WHERE id = $1', [id]);
   const row = existing.rows[0];
   if (!row) return notFoundResponse(res, 'Complaint not found');
-  if (!scope.unrestricted && scope.cityId && row.city_id && row.city_id !== scope.cityId) {
+  if (!scope.unrestricted && scope.cityId && outsideCity(req, row.city_id, scope.cityId)) {
     return errorResponse(res, 'This complaint belongs to another city.', 403);
   }
 

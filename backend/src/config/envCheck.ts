@@ -130,7 +130,36 @@ export function checkEnvironment(env: NodeJS.ProcessEnv = process.env): EnvRepor
       warnings.push('ADMIN_PANEL_ORIGIN is not set — admin cookie sessions are accepted from any same-site page (set it to https://admin.<your-site>).');
     }
     if (env.OTP_BYPASS_ENABLED === 'true') warnings.push('OTP_BYPASS_ENABLED=true — the fixed code signs anyone in (customers AND the admin second step).');
-    if (!set('REDIS_URL')) warnings.push('REDIS_URL is not set — rate limits and lockouts reset on every restart and are not shared between instances.');
+    // ── one-time codes over WhatsApp / SMS (OTP_PROVIDER=backend) ──
+    const whatsappReady = set('WHATSAPP_ACCESS_TOKEN') && set('WHATSAPP_PHONE_NUMBER_ID');
+    const smsReady =
+      (env.SMS_PROVIDER === 'sendpk' && set('SMS_USERNAME') && set('SMS_PASSWORD')) ||
+      (env.SMS_PROVIDER === 'veevotech' && set('SMS_API_KEY')) ||
+      (env.SMS_PROVIDER === 'custom' && set('SMS_API_URL'));
+    const bypassOn = env.OTP_BYPASS_ENABLED === 'true';
+    if (set('WHATSAPP_ACCESS_TOKEN') !== set('WHATSAPP_PHONE_NUMBER_ID')) {
+      warnings.push('WhatsApp OTP is half configured — WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID are both needed; until then no code goes out on WhatsApp.');
+    }
+    if (set('SMS_PROVIDER') && !['sendpk', 'veevotech', 'custom'].includes(env.SMS_PROVIDER!)) {
+      warnings.push(`SMS_PROVIDER=${env.SMS_PROVIDER} is not a known gateway (sendpk, veevotech, custom) — no code goes out by SMS.`);
+    }
+    if (set('WHATSAPP_API_BASE_URL') && !/^https:\/\/[^/\s]+/i.test(env.WHATSAPP_API_BASE_URL!)) {
+      errors.push('WHATSAPP_API_BASE_URL must be an https:// address — one-time codes and the access token are sent to it.');
+    }
+    if (env.OTP_PROVIDER === 'backend') {
+      if (bypassOn) {
+        warnings.push(`OTP_PROVIDER=backend is set but OTP bypass is still on — no real code is sent yet (${whatsappReady ? 'WhatsApp ready' : 'WhatsApp not configured'}, ${smsReady ? 'SMS ready' : 'SMS not configured'}). Turn OTP_BYPASS_ENABLED off to go live.`);
+      } else if (!whatsappReady && !smsReady) {
+        errors.push('OTP_PROVIDER=backend but neither WhatsApp (WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID) nor an SMS gateway (SMS_PROVIDER + its keys) is configured — nobody could sign up or sign in with a code.');
+      }
+    } else if (set('OTP_PROVIDER') && env.OTP_PROVIDER !== 'firebase') {
+      warnings.push(`OTP_PROVIDER=${env.OTP_PROVIDER} is not a known value ("backend" or unset) — treated as Firebase.`);
+    } else if (!bypassOn) {
+      warnings.push('One-time codes use Firebase (OTP_PROVIDER is not "backend") — the website can sign in, the mobile apps cannot. Set OTP_PROVIDER=backend with WhatsApp / SMS for the apps.');
+    }
+    // Without Redis the sign-in limits and lockouts live in Postgres (S5, migration 77) and survive restarts.
+    if (!set('REDIS_URL') && env.AUTH_STATE_STORE === 'memory') warnings.push('AUTH_STATE_STORE=memory and no REDIS_URL — sign-in limits and lockouts reset on every restart.');
+    if (set('AUTH_STATE_STORE') && env.AUTH_STATE_STORE !== 'memory') warnings.push(`AUTH_STATE_STORE=${env.AUTH_STATE_STORE} is not a known value (only "memory") — ignored.`);
     if (!set('SENTRY_DSN')) warnings.push('SENTRY_DSN is not set — server errors are only in the logs, nobody is alerted.');
     if (!set('SUPABASE_SERVICE_ROLE_KEY')) warnings.push('SUPABASE_SERVICE_ROLE_KEY is not set — image uploads will fail.');
     if (!set('AUDIT_AI_SECRET')) warnings.push('AUDIT_AI_SECRET is not set — the AI Audit and AI chat keys are encrypted with JWT_SECRET; rotating that secret makes the saved keys unreadable.');

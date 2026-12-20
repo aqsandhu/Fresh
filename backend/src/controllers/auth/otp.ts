@@ -26,7 +26,7 @@ import {
 } from '../../services/otpStore.service';
 import { deliverOtp } from '../../services/otpSender.service';
 import logger from '../../utils/logger';
-import { SALT_ROUNDS, attachAuthCookies, authSuccess } from './shared';
+import { SALT_ROUNDS, attachAuthCookies, authSuccess, staffSignInRefusal } from './shared';
 
 // ============================================================================
 // STEP 1: SEND OTP (for both login and register)
@@ -142,6 +142,15 @@ export const verifyLoginOtp = asyncHandler(async (req: Request, res: Response) =
 
   if (user.status !== 'active') {
     return errorResponse(res, 'Account is suspended. Please contact support.', 403);
+  }
+
+  // S1: an admin / rider account never gets a session from the customer
+  // sign-in — the phone code alone must not replace the staff password
+  // (and, for admins, the second step).
+  const staffRefusal = staffSignInRefusal(user.role);
+  if (staffRefusal) {
+    logger.warn('Customer OTP sign-in refused for a staff account', { userId: user.id, role: user.role });
+    return errorResponse(res, staffRefusal, 403);
   }
 
   // Mark phone as verified if not already

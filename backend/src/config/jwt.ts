@@ -83,6 +83,25 @@ const ADMIN_JWT_REFRESH_EXPIRES_IN = process.env.ADMIN_JWT_REFRESH_EXPIRES_IN ||
 // key algorithm fed our secret) is refused whatever the library defaults are.
 const VERIFY_OPTIONS: jwt.VerifyOptions = { algorithms: ['HS256'] };
 
+/**
+ * Admin sessions carry `scope: 'admin'` (security check S1, 8 Dec 2026).
+ * Only the admin sign-in (password + second step) and the rotation of an
+ * admin refresh token put it there. A token for an admin / super-admin
+ * account WITHOUT it is refused everywhere — before this, the customer
+ * sign-in (OTP or password) handed out full admin tokens and skipped the
+ * admin password + second step entirely.
+ */
+export const ADMIN_SCOPE = 'admin' as const;
+export const isAdminRole = (role: unknown): boolean => role === 'admin' || role === 'super_admin';
+
+function assertAdminScope(decoded: JwtPayload): void {
+  if (isAdminRole(decoded?.role) && decoded?.scope !== ADMIN_SCOPE) {
+    // A JsonWebTokenError: callers already answer that with a plain 401
+    // "Invalid token" (no error-level log for every stale pre-fix token).
+    throw new jwt.JsonWebTokenError('Admin accounts must sign in through the admin panel');
+  }
+}
+
 // Generate access token
 export const generateAccessToken = (
   userId: string,
@@ -106,10 +125,11 @@ const SOCKET_TOKEN_EXPIRES_IN = process.env.SOCKET_TOKEN_EXPIRES_IN || '1h';
 export const generateSocketToken = (
   userId: string,
   phone: string,
-  role: UserRole
+  role: UserRole,
+  scope?: JwtPayload['scope']
 ): string => {
   return jwt.sign(
-    { userId, phone, role, type: 'socket' },
+    { userId, phone, role, type: 'socket', ...(scope ? { scope } : {}) },
     jwtSecret,
     { expiresIn: SOCKET_TOKEN_EXPIRES_IN } as SignOptions
   );
@@ -139,6 +159,7 @@ export const verifyAccessToken = (token: string): JwtPayload => {
   if (decoded?.type && ['restaurant', 'ocp', 'shareholder', 'refresh'].includes(decoded.type)) {
     throw new Error('This token type (portal or refresh) is not valid for user/admin REST');
   }
+  assertAdminScope(decoded);
   return decoded;
 };
 
@@ -149,6 +170,7 @@ export const verifySocketToken = (token: string): JwtPayload => {
   if (decoded?.type && decoded.type !== 'socket') {
     throw new Error('Not a socket token');
   }
+  assertAdminScope(decoded);
   return decoded;
 };
 
@@ -181,12 +203,12 @@ export const generateAdminTokenPair = (
   role: UserRole
 ) => {
   const accessToken = jwt.sign(
-    { userId, phone, role },
+    { userId, phone, role, scope: ADMIN_SCOPE },
     jwtSecret,
     { expiresIn: ADMIN_JWT_EXPIRES_IN } as SignOptions
   );
   const refreshToken = jwt.sign(
-    { userId, phone, role, type: 'refresh' },
+    { userId, phone, role, type: 'refresh', scope: ADMIN_SCOPE },
     jwtRefreshSecret,
     { expiresIn: ADMIN_JWT_REFRESH_EXPIRES_IN, jwtid: crypto.randomUUID() } as SignOptions
   );

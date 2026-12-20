@@ -132,3 +132,73 @@ describe('PIN attempts reserved before the check (B39)', () => {
     expect(next.lockedUntil).toBeGreaterThan(Date.now()); // one more wrong try locks again
   });
 });
+
+// ============================================================================
+// S5 (8 Dec 2026): without Redis the lockout lived in server memory, so a
+// restart / deploy unlocked every account. It now lives in Postgres
+// (auth_lockouts, migration 77). "Restart" here = the module loaded afresh
+// (empty memory) against the same table.
+// ============================================================================
+describe('PIN lockout in Postgres (no Redis) survives a restart', () => {
+  const table = new Map<string, { entry: unknown; expiresAt: number }>();
+
+  /** Load pinLockout in a fresh module registry ("a new server process"). */
+  function freshServer(): typeof import('@/config/pinLockout') {
+    let mod: typeof import('@/config/pinLockout') | undefined;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const db = require('@/config/database') as { query: jest.Mock };
+      db.query.mockImplementation((async (sql: string, params: unknown[] = []) => {
+        const text = String(sql);
+        const key = String(params[0]);
+        if (text.startsWith('SELECT entry FROM auth_lockouts')) {
+          const row = table.get(key);
+          return { rows: row && row.expiresAt > Date.now() ? [{ entry: row.entry }] : [] };
+        }
+        if (text.includes('INSERT INTO auth_lockouts')) {
+          table.set(key, { entry: JSON.parse(String(params[1])), expiresAt: Date.now() + Number(params[2]) });
+          return { rows: [] };
+        }
+        if (text.startsWith('DELETE FROM auth_lockouts WHERE key')) {
+          table.delete(key);
+          return { rows: [] };
+        }
+        return { rows: [] };
+      }) as never);
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      require('@/config/authStateStore').__setPostgresAuthStateForTests(true);
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      mod = require('@/config/pinLockout');
+    });
+    return mod!;
+  }
+
+  beforeEach(() => table.clear());
+
+  it('a locked account is still locked after a restart', async () => {
+    const phone = '+923001119999';
+    const before = freshServer();
+    for (let i = 0; i < before.PIN_FAIL_THRESHOLD; i++) await before.reservePinAttempt(phone);
+    expect((await before.getPinLockoutState(phone)).lockedUntil).toBeGreaterThan(Date.now());
+
+    const after = freshServer(); // memory wiped, same database
+    const attempt = await after.reservePinAttempt(phone);
+    expect(attempt.allowed).toBe(false);
+  });
+
+  it('the row is keyed by a hash — no phone number is stored', async () => {
+    const phone = '+923001118888';
+    await freshServer().reservePinAttempt(phone);
+    const keys = [...table.keys()];
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).not.toContain('3001118888');
+  });
+
+  it('a right answer clears the row', async () => {
+    const phone = '+923001117777';
+    const srv = freshServer();
+    await srv.reservePinAttempt(phone);
+    await srv.clearPinFailures(phone);
+    expect(table.size).toBe(0);
+  });
+});
