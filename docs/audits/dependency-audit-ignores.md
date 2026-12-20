@@ -21,3 +21,22 @@ js-yaml). Before: 154 advisories (5 critical, 85 high). After: 0 unignored.
 | GHSA-g3hv-75wg-m249 | minimatch < 11 (build/test tooling) | Fix only in 11 (major) used by eslint/jest/glob chains; patterns are ours. | Tooling upgrades |
 | GHSA-3g3m-2fjr-6pw4 | glob < 14.0.2 (build/test tooling) | Fix only in 14 (major); build-time only. | Tooling upgrades |
 | GHSA-474x-hrwr-fgx4 | fast-xml-parser < 5.12 (backend via firebase-admin → @google-cloud/storage) | Low severity (slow parse of a malformed XML document). The fix is only in 5.x, a major jump for a parser used solely by the Google Cloud Storage client — which this backend never calls (files go to Supabase Storage). | firebase-admin ships a storage client on fast-xml-parser 5 |
+
+## Added 2026-12-20
+
+Between 29 Nov and 20 Dec 2026 new advisories were published against packages
+already in the tree: `pnpm audit --prod` went from 0 unignored to 47 (13
+packages), and the full audit showed 3 critical. Fixed by upgrading inside the
+same major through `pnpm.overrides`: tar 7.5.24, ws 8.23 / 7.5.14 / 6.2.7,
+engine.io 6.6.13, protobufjs 7.6.6, node-forge 1.4.4, websocket-driver 0.8.3,
+cross-spawn 7.1.1, semver 7.8.6 / 6.3.2, terser 5.51.3, fast-xml-parser 5.12.1;
+and the admin panel's dev server moved to vite 6.4.6 (the critical
+"network-exposed dev server" advisory has no fix in vite 5). After: 0 critical,
+0 unignored in production. The ones below have no compatible fix.
+
+| GHSA | Package (where) | Why it is ignored | Revisit when |
+|---|---|---|---|
+| GHSA-25mm-r35j-6hgm, GHSA-mhqm-9wj8-w7r4, GHSA-jmj2-9c5q-vw73, GHSA-hqgx-p3r3-2cfg, GHSA-gvrf-jx37-rjv5, GHSA-6wwr-g865-f46r, GHSA-4pf9-5fpx-xmr6, GHSA-3wwj-8j6r-q339, GHSA-98v3-7xjr-fg83, GHSA-wpwg-r92p-fjjh, GHSA-rgjp-p5j7-w36x, GHSA-qv2w-fc3h-pm27, GHSA-p96f-8xj2-g85p, GHSA-mpg7-vg3p-wc3m, GHSA-ffhw-4r4q-5cwv, GHSA-7c32-79xj-j3jp, GHSA-72fp-85cc-g945, GHSA-xm6h-2993-3ch9, GHSA-9hmx-4f52-v64x, GHSA-9239-v992-p74f, GHSA-5qxq-cgm8-6j7r, GHSA-343g-5v7x-x325 | tar 7.5.24 (customer-app / rider-app, only through `@expo/cli`) | All fixed only in tar 8, which needs Node 22 (CI, the EAS build image and `@expo/cli` 54 are on Node 20 and tar 7). tar is used by the Expo command-line tool at build time to unpack Expo's own project template from npm; it is not in the apps, the website or the API, and never unpacks a file a user supplies. | Expo SDK whose CLI uses tar 8 / the toolchain moves to Node 22 |
+| GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g | glob < 14.0.6 (build / migration tooling: `@expo/cli`, `node-pg-migrate`) | Fixed only in glob 14 (major). The patterns and `ignore` lists are written in our own scripts and tool configs — nothing a visitor sends reaches them. | Tooling upgrades |
+| GHSA-c859-jr93-m5j4 | minimatch < 11.0.8 (same tooling chains) | Fixed only in minimatch 11 (major). Concerns `minimatch.escape()` on untrusted text; the tools escape our own file names. | Tooling upgrades |
+| GHSA-7m2v-44vx-v55w, GHSA-x8j4-g9rr-8j87 | react-router 6.30 (admin panel) | Fixed only in react-router 7 (major). The open redirect needs `redirect()` with attacker text — the panel does not call `redirect()` at all, and its one post-login redirect goes through `safeAdminRedirect`. The slow-match issue needs a crafted address typed into the admin's own browser; it can only slow that tab. | Admin panel router upgrade to 7 |
