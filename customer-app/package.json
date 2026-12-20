@@ -9,7 +9,8 @@
     "web": "expo start --web",
     "lint": "eslint . --ext .ts,.tsx --report-unused-disable-directives --max-warnings=0",
     "test": "jest --passWithNoTests --coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "eas-build-post-install": "pnpm --filter @freshbazar/shared-types --filter @freshbazar/core-auth run build"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",

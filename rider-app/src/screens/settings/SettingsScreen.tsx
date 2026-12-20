@@ -9,7 +9,11 @@ import { hasForegroundPermission, hasBackgroundPermission } from '../../services
 import { ScreenHeader, Card, SectionTitle, Badge } from '../../components/ui';
 import Button from '../../components/Button';
 import { colors, radius, spacing, typography, TOUCH_TARGET } from '../../theme';
-import { APP_VERSION } from '../../utils/constants';
+import { APP_VERSION, PRIVACY_POLICY_URL, TERMS_URL, PRIVACY_EMAIL } from '../../utils/constants';
+
+const openLink = (url: string) => {
+  Linking.openURL(url).catch(() => undefined);
+};
 
 const SettingsScreen: React.FC = () => {
   const { t, language } = useT();
@@ -104,6 +108,21 @@ const SettingsScreen: React.FC = () => {
           <Text style={styles.subtitle}>{t('common.version', { version: APP_VERSION })}</Text>
         </Card>
 
+        {/* Store rules: the privacy policy, the terms and a way to ask for the
+            account to be erased must be reachable from inside the app. */}
+        <SectionTitle title={t('settings.legal')} style={styles.sectionGap} />
+        <Card padded={false}>
+          <LinkRow icon="shield-lock-outline" title={t('settings.privacy')} subtitle={t('settings.privacyHint')} onPress={() => openLink(PRIVACY_POLICY_URL)} testID="settings-privacy" border />
+          <LinkRow icon="file-document-outline" title={t('settings.terms')} subtitle={t('settings.termsHint')} onPress={() => openLink(TERMS_URL)} testID="settings-terms" border />
+          <LinkRow
+            icon="account-remove-outline"
+            title={t('settings.deleteAccount')}
+            subtitle={t('settings.deleteAccountHint')}
+            onPress={() => openLink(`mailto:${PRIVACY_EMAIL}?subject=${encodeURIComponent('Rider account deletion request')}`)}
+            testID="settings-delete-account"
+          />
+        </Card>
+
         <Button title={t('settings.reset')} icon="restore" variant="ghost" onPress={handleReset} style={styles.reset} />
       </ScrollView>
     </View>
@@ -114,6 +133,17 @@ const Icon: React.FC<{ name: keyof typeof MaterialCommunityIcons.glyphMap }> = (
   <View style={styles.icon}>
     <MaterialCommunityIcons name={name} size={22} color={colors.primaryDark} />
   </View>
+);
+
+const LinkRow: React.FC<{ icon: keyof typeof MaterialCommunityIcons.glyphMap; title: string; subtitle: string; onPress: () => void; border?: boolean; testID?: string }> = ({ icon, title, subtitle, onPress, border, testID }) => (
+  <TouchableOpacity style={[styles.row, border && styles.rowBorder]} onPress={onPress} accessibilityRole="link" accessibilityLabel={title} testID={testID}>
+    <Icon name={icon} />
+    <View style={styles.flex}>
+      <Text style={styles.title}>{title}</Text>
+      <Text style={styles.subtitle}>{subtitle}</Text>
+    </View>
+    <MaterialCommunityIcons name="open-in-new" size={20} color={colors.gray500} />
+  </TouchableOpacity>
 );
 
 const ToggleRow: React.FC<{ icon: keyof typeof MaterialCommunityIcons.glyphMap; title: string; subtitle: string; value: boolean; onToggle: () => void; border?: boolean; disabled?: boolean }> = ({ icon, title, subtitle, value, onToggle, border, disabled }) => (

@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 jest.mock('@services/aiChat.service', () => ({
   __esModule: true,
-  aiChatService: { getStatus: jest.fn(async () => ({ enabled: true })), sendMessage: jest.fn() },
+  aiChatService: { getStatus: jest.fn(async () => ({ enabled: true })), sendMessage: jest.fn(), reportAnswer: jest.fn() },
 }));
 jest.mock('@/navigation/navigationUtils', () => ({
   navigationRef: { isReady: () => true, navigate: jest.fn(), getCurrentRoute: () => ({ name: 'Home' }) },
@@ -77,5 +77,49 @@ describe('AiChatWidget links', () => {
     fireEvent.changeText(await s.findByPlaceholderText('Type your message…'), 'help');
     fireEvent(s.getByPlaceholderText('Type your message…'), 'submitEditing');
     expect(await s.findByText(/Maazrat/)).toBeTruthy();
+  });
+});
+
+// Store rule for apps with an AI chat (Dec 2026): a wrong or offensive answer
+// can be reported to the team from inside the app.
+describe('AiChatWidget — report an answer', () => {
+  type AlertButton = { text?: string; onPress?: () => void | Promise<void> };
+  const pressAlertButton = async (label: string) => {
+    const calls = (Alert.alert as jest.Mock).mock.calls;
+    const buttons = calls[calls.length - 1][2] as AlertButton[];
+    await buttons.find((b) => b.text === label)?.onPress?.();
+  };
+
+  it('every AI answer has a Report button; confirming sends the answer and the question', async () => {
+    aiChatService.reportAnswer.mockResolvedValueOnce(undefined);
+    const s = renderChat();
+    await ask(s, 'Aloo is Rs 5 per kg');
+    fireEvent.press(await s.findByLabelText('Report this answer'));
+    expect(Alert.alert).toHaveBeenCalledWith('Report this answer?', expect.any(String), expect.any(Array));
+    expect(aiChatService.reportAnswer).not.toHaveBeenCalled(); // nothing is sent before the customer confirms
+
+    await pressAlertButton('Report');
+    expect(aiChatService.reportAnswer).toHaveBeenCalledWith({ answer: 'Aloo is Rs 5 per kg', question: 'help' });
+    expect(await s.findByText('Reported — thank you')).toBeTruthy();
+  });
+
+  it('Cancel sends nothing', async () => {
+    const s = renderChat();
+    await ask(s, 'Some answer');
+    fireEvent.press(await s.findByLabelText('Report this answer'));
+    await pressAlertButton('Cancel');
+    expect(aiChatService.reportAnswer).not.toHaveBeenCalled();
+    expect(s.queryByText('Reported — thank you')).toBeNull();
+  });
+
+  it('a failed report says so and can be tried again', async () => {
+    aiChatService.reportAnswer.mockRejectedValueOnce(new Error('offline'));
+    const s = renderChat();
+    await ask(s, 'Some answer');
+    fireEvent.press(await s.findByLabelText('Report this answer'));
+    await pressAlertButton('Report');
+    expect(Alert.alert).toHaveBeenLastCalledWith('Could not send the report', expect.any(String));
+    expect(s.queryByText('Reported — thank you')).toBeNull();
+    expect(s.getByLabelText('Report this answer')).toBeTruthy();
   });
 });

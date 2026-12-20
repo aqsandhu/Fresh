@@ -5,7 +5,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { pktDateString } from '../utils/businessTime';
 import { createRateLimiter } from '../middleware/rateLimiter';
-import { getStatus, postMessage } from '../controllers/aiChat.controller';
+import { getStatus, postMessage, reportAnswer } from '../controllers/aiChat.controller';
+import { optionalAuth } from '../middleware/auth';
 
 const router = Router();
 
@@ -43,5 +44,13 @@ export function dailyBudget(req: Request, res: Response, next: NextFunction): vo
 
 router.get('/status', getStatus);
 router.post('/message', messageLimiter, dailyBudget, postMessage);
+
+// "Report" under an answer (store rule for AI chat: flag it without leaving the app).
+const reportLimiter = createRateLimiter(
+  10 * 60 * 1000,
+  10,
+  'Too many reports. Please try again shortly.'
+);
+router.post('/report', reportLimiter, optionalAuth, reportAnswer);
 
 export default router;

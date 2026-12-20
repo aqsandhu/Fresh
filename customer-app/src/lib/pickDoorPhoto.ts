@@ -1,5 +1,4 @@
 import * as ImagePicker from 'expo-image-picker';
-import { Alert, Linking, Platform } from 'react-native';
 
 export type PickedDoorPhoto = {
   uri: string;
@@ -7,29 +6,17 @@ export type PickedDoorPhoto = {
   height: number;
 };
 
-/** Opens the gallery without the native crop UI (we use DoorPhotoCropModal instead). */
+/**
+ * Opens the gallery without the native crop UI (we use DoorPhotoCropModal instead).
+ *
+ * No permission is asked for. The system photo picker (Android) and PHPicker
+ * (iOS) run outside the app and hand back only the one photo the customer
+ * chose, so the app never needs access to the whole gallery. Asking for it
+ * anyway showed a "allow access to all your photos" prompt for nothing — and
+ * the stores' photo-permission rules say an app that picks one photo now and
+ * then must use the picker, not the broad permission.
+ */
 export async function pickDoorPhotoFromLibrary(): Promise<PickedDoorPhoto | null> {
-  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!perm.granted) {
-    if (!perm.canAskAgain) {
-      Alert.alert(
-        'Photo access required',
-        'Allow photo access in settings to upload a door picture.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Open Settings',
-            onPress: () => {
-              if (Platform.OS === 'ios') Linking.openURL('app-settings:');
-              else Linking.openSettings();
-            },
-          },
-        ]
-      );
-    }
-    return null;
-  }
-
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images'],
     allowsEditing: false,

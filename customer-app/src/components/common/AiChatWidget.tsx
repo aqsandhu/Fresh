@@ -142,7 +142,39 @@ export const AiChatWidget: React.FC = () => {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [welcoming, setWelcoming] = useState(false);
+  // Answers the customer has flagged (by position in the conversation).
+  const [reported, setReported] = useState<number[]>([]);
   const scrollRef = useRef<ScrollView>(null);
+
+  // Store rule for an AI chat: a wrong or offensive answer can be reported to
+  // the team from right here, without leaving the app.
+  const reportAnswer = (index: number) => {
+    const answer = messages[index];
+    const question = messages[index - 1];
+    if (!answer) return;
+    Alert.alert(
+      'Report this answer?',
+      'Tell the Fresh Bazar team this answer is wrong or inappropriate. Every report is reviewed.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Report',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await aiChatService.reportAnswer({
+                answer: answer.content,
+                question: question?.role === 'user' ? question.content : undefined,
+              });
+              setReported((list) => (list.includes(index) ? list : [...list, index]));
+            } catch {
+              Alert.alert('Could not send the report', 'Please check your internet connection and try again.');
+            }
+          },
+        },
+      ]
+    );
+  };
   const user = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
 
@@ -264,18 +296,36 @@ export const AiChatWidget: React.FC = () => {
             </View>
 
             <ScrollView ref={scrollRef} style={styles.messages} contentContainerStyle={{ padding: SPACING.md }}>
-              {messages.map((m, i) => (
-                <View
-                  key={i}
-                  style={[styles.bubbleRow, m.role === 'user' ? styles.rowEnd : styles.rowStart]}
-                >
-                  <View style={[styles.bubble, m.role === 'user' ? styles.userBubble : styles.botBubble]}>
-                    <Text style={m.role === 'user' ? styles.userText : styles.botText}>
-                      {m.role === 'assistant' ? renderRich(m.content, openLink) : m.content}
-                    </Text>
+              {messages.map((m, i) => {
+                // Only real AI answers (they follow a question) — not our own greeting.
+                const canReport = m.role === 'assistant' && messages[i - 1]?.role === 'user';
+                const isReported = reported.includes(i);
+                return (
+                  <View key={i} style={styles.messageBlock}>
+                    <View style={[styles.bubbleRow, m.role === 'user' ? styles.rowEnd : styles.rowStart]}>
+                      <View style={[styles.bubble, m.role === 'user' ? styles.userBubble : styles.botBubble]}>
+                        <Text style={m.role === 'user' ? styles.userText : styles.botText}>
+                          {m.role === 'assistant' ? renderRich(m.content, openLink) : m.content}
+                        </Text>
+                      </View>
+                    </View>
+                    {canReport ? (
+                      <TouchableOpacity
+                        onPress={() => reportAnswer(i)}
+                        disabled={isReported}
+                        style={styles.reportBtn}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={isReported ? 'Answer reported' : 'Report this answer'}
+                        testID={`ai-report-${i}`}
+                      >
+                        <MaterialIcons name={isReported ? 'check' : 'outlined-flag'} size={13} color={COLORS.gray500} />
+                        <Text style={styles.reportText}>{isReported ? 'Reported — thank you' : 'Report'}</Text>
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
-                </View>
-              ))}
+                );
+              })}
               {(sending || welcoming) && (
                 <View style={[styles.bubbleRow, styles.rowStart]}>
                   <View style={[styles.bubble, styles.botBubble]}>
@@ -351,7 +401,10 @@ const styles = StyleSheet.create({
   headerTitle: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   headerText: { color: COLORS.white, fontWeight: '700', fontSize: 16 },
   messages: { flex: 1, backgroundColor: COLORS.gray50 },
-  bubbleRow: { marginBottom: SPACING.sm, flexDirection: 'row' },
+  messageBlock: { marginBottom: SPACING.sm },
+  bubbleRow: { flexDirection: 'row' },
+  reportBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: 'flex-start', marginTop: 3, marginLeft: 4, minHeight: 24 },
+  reportText: { fontSize: 11, color: COLORS.gray500 },
   rowEnd: { justifyContent: 'flex-end' },
   rowStart: { justifyContent: 'flex-start' },
   bubble: { maxWidth: '82%', paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, borderRadius: BORDER_RADIUS.lg },

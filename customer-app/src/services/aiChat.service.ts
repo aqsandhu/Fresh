@@ -25,6 +25,11 @@ export const aiChatService = {
     );
     return res.data?.data || res.data;
   },
+
+  /** Flag an answer as wrong or inappropriate (reviewed by the Fresh Bazar team). */
+  async reportAnswer(report: { answer: string; question?: string; reason?: string }): Promise<void> {
+    await apiClient.post('/ai-chat/report', { ...report, platform: 'customer-app' });
+  },
 };
 
 export default aiChatService;
