@@ -137,6 +137,16 @@
             }
           ]
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "# Expo finds these classes by NAME at run time (not through code the shrinker\n# can follow): the loader that starts JavaScript for a background task, and the\n# task consumers that expo-task-manager restores after the app process was\n# killed - the rider app's background location depends on both. Without these\n# lines R8 removed RNHeadlessAppLoader (ClassNotFoundException at start).\n-keep class expo.modules.** { *; }\n-keep class org.unimodules.** { *; }\n# Home-screen widget: its task service is started by the system by name.\n-keep class com.reactnativeandroidwidget.** { *; }"
+          }
+        }
       ]
     ],
     "extra": {

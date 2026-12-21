@@ -37,6 +37,14 @@
       "android": {
         "buildType": "apk"
       }
+    },
+    "apk-emulator": {
+      "extends": "apk",
+      "autoIncrement": false,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://freshbazar-backend.onrender.com/api",
+        "ORG_GRADLE_PROJECT_reactNativeArchitectures": "x86_64"
+      }
     }
   },
   "submit": {
