@@ -597,6 +597,7 @@ export const attaSchemas = {
     wheat_description: Joi.string().max(500),
     flour_type: Joi.string().valid('fine', 'medium', 'coarse').default('fine'),
     special_instructions: Joi.string().max(1000),
+    ...checkoutRefFields,
   }),
   
   updateStatus: Joi.object({
@@ -717,6 +718,7 @@ export const adminSchemas = {
       })
     ).min(1).required(),
     customer_notes: Joi.string().max(1000).allow('', null),
+    ...checkoutRefFields,
   }),
 
   createProduct: productSchemas.create,
@@ -755,6 +757,7 @@ export const adminSchemas = {
     // strip-unknown rule silently dropped them and the flow was dead.
     replacement_for_order_id: commonSchemas.uuid.optional().allow(null, ''),
     complaint_id: commonSchemas.uuid.optional().allow(null, ''),
+    ...checkoutRefFields,
   }),
 
   assignHouseNumber: Joi.object({

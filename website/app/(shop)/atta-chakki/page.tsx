@@ -17,6 +17,9 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import toast from 'react-hot-toast'
+import { OrderUnconfirmedError } from '@freshbazar/shared-types'
+import { placeAttaRequest } from '@/lib/placeOrder'
+import { usePreviousOrderDialog } from '@/components/checkout/PreviousOrderDialog'
 import { useRouter } from 'next/navigation'
 import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
@@ -110,6 +113,8 @@ export default function AttaChakkiPage() {
     attaChakkiApi.getCharges().then(setCharges).catch(() => {})
   }, [])
 
+  const previousOrder = usePreviousOrderDialog()
+
   const onSubmit = async (data: AttaChakkiFormData) => {
     if (!isAuthenticated) {
       toast.error('Please login to submit a request')
@@ -124,18 +129,22 @@ export default function AttaChakkiPage() {
       const instructions = [data.phone ? `Contact: ${data.phone}` : '', data.notes || '']
         .filter(Boolean)
         .join('\n')
-      await attaChakkiApi.createRequest({
-        wheat_quantity_kg: data.weight,
-        address_id: data.addressId,
-        flour_type: data.flourType,
-        special_instructions: instructions || undefined,
-      })
+      const { outcome } = await placeAttaRequest(
+        {
+          wheat_quantity_kg: data.weight,
+          address_id: data.addressId,
+          flour_type: data.flourType,
+          special_instructions: instructions || undefined,
+        },
+        previousOrder.confirmAnother
+      )
+      if (outcome === 'previous') return router.push('/atta-chakki/requests')
       toast.success('Atta Chakki request submitted! Track it under My requests.')
       reset()
       router.push('/atta-chakki/requests')
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
-      const errorMessage = error.response?.data?.message || 'Failed to submit request. Please try again.'
+      const errorMessage = error.response?.data?.message || (errorCaught instanceof OrderUnconfirmedError && errorCaught.message) || 'Failed to submit request. Please try again.'
       toast.error(errorMessage)
     } finally {
       setIsSubmitting(false)
@@ -163,6 +172,7 @@ export default function AttaChakkiPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
+      {previousOrder.dialog}
       {/* Hero Section */}
       <section className="bg-gradient-to-br from-primary-600 to-primary-800 py-16 md:py-24">
         <div className="container mx-auto px-4">

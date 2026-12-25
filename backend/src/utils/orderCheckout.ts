@@ -16,9 +16,13 @@ import { asCaughtError } from './caughtError';
 import { query } from '../config/database';
 import logger from './logger';
 
+export type CheckoutKind = 'order' | 'atta';
+
 export interface CheckoutRef {
-  /** users.id, or restaurants.id for a restaurant order. */
+  /** users.id (customer, or the staff member typing the order in), or restaurants.id. */
   ownerId: string;
+  /** What the checkout becomes: an order (default) or an Atta Chakki request. */
+  kind?: CheckoutKind;
   /** Absent on older clients — then nothing here applies. */
   checkoutId?: string | null;
   contentTag?: string | null;
@@ -36,7 +40,7 @@ export interface CheckoutOrderRow {
 let tableFound = false;
 
 /** Is migration 80 there? Only "yes" is remembered, so one failed probe never switches the protection off for good. */
-async function hasOrderCheckouts(): Promise<boolean> {
+export async function hasOrderCheckouts(): Promise<boolean> {
   if (tableFound) return true;
   try {
     const r = await query(
@@ -50,17 +54,29 @@ async function hasOrderCheckouts(): Promise<boolean> {
   return tableFound;
 }
 
-const FIND_SQL = `
+const FIND_SQL: Record<CheckoutKind, string> = {
+  order: `
   SELECT o.id, o.order_number, o.total_amount, o.placed_at, oc.content_tag,
          CASE WHEN o.deleted_at IS NOT NULL THEN 'cancelled' ELSE o.status::text END AS status
     FROM order_checkouts oc
     JOIN orders o ON o.id = oc.order_id
-   WHERE oc.owner_id = $1 AND oc.checkout_id = $2`;
+   WHERE oc.owner_id = $1 AND oc.checkout_id = $2`,
+  atta: `
+  SELECT ar.id, ar.request_number AS order_number, ar.total_amount, ar.created_at AS placed_at, oc.content_tag,
+         ar.status::text AS status
+    FROM order_checkouts oc
+    JOIN atta_requests ar ON ar.id = oc.atta_request_id
+   WHERE oc.owner_id = $1 AND oc.checkout_id = $2`,
+};
 
 /** The order this checkout already became, or null. */
-export async function findCheckoutOrder(ownerId: string, checkoutId: string): Promise<CheckoutOrderRow | null> {
+export async function findCheckoutOrder(
+  ownerId: string,
+  checkoutId: string,
+  kind: CheckoutKind = 'order'
+): Promise<CheckoutOrderRow | null> {
   if (!(await hasOrderCheckouts())) return null;
-  const r = await query(FIND_SQL, [ownerId, checkoutId]);
+  const r = await query(FIND_SQL[kind], [ownerId, checkoutId]);
   return (r.rows[0] as CheckoutOrderRow) ?? null;
 }
 
@@ -76,16 +92,17 @@ export async function claimCheckout(client: PoolClient, ref: CheckoutRef): Promi
     ref.ownerId,
     ref.checkoutId,
   ]);
-  const r = await client.query(FIND_SQL, [ref.ownerId, ref.checkoutId]);
+  const r = await client.query(FIND_SQL[ref.kind ?? 'order'], [ref.ownerId, ref.checkoutId]);
   return (r.rows[0] as CheckoutOrderRow) ?? null;
 }
 
 /** Remember, inside the order's own transaction, which order this checkout became. */
-export async function rememberCheckout(client: PoolClient, ref: CheckoutRef, orderId: string): Promise<void> {
+export async function rememberCheckout(client: PoolClient, ref: CheckoutRef, targetId: string): Promise<void> {
   if (!ref.checkoutId || !(await hasOrderCheckouts())) return;
   await client.query(
-    `INSERT INTO order_checkouts (owner_id, checkout_id, order_id, content_tag) VALUES ($1, $2, $3, $4)`,
-    [ref.ownerId, ref.checkoutId, orderId, ref.contentTag || null]
+    `INSERT INTO order_checkouts (owner_id, checkout_id, ${ref.kind === 'atta' ? 'atta_request_id' : 'order_id'}, content_tag)
+     VALUES ($1, $2, $3, $4)`,
+    [ref.ownerId, ref.checkoutId, targetId, ref.contentTag || null]
   );
 }
 

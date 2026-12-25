@@ -1,3 +1,4 @@
+import { placeOfficeOrder, type OfficeOrderResult } from '@/lib/officeOrder';
 import { api, unwrap } from './api';
 import type { ApiResponse } from '@/types';
 
@@ -96,14 +97,12 @@ export const restaurantService = {
     restaurantId: string;
     items: { productId: string; quantity: number; unit: string; quality: string }[];
     customerNotes?: string;
-  }): Promise<RestaurantOrderRow> => {
-    const res = await api.post<ApiResponse<RestaurantOrderRow>>('/admin/restaurants/orders', {
+  }): Promise<OfficeOrderResult<RestaurantOrderRow>> =>
+    placeOfficeOrder<RestaurantOrderRow>('office-restaurant', '/admin/restaurants/orders', {
       restaurantId: data.restaurantId,
       items: data.items,
       customerNotes: data.customerNotes,
-    });
-    return unwrap(res);
-  },
+    }),
 
   // ── Dashboard + global delivery settings ───────────────────────────────
   getDashboard: async (): Promise<Record<string, number>> => {

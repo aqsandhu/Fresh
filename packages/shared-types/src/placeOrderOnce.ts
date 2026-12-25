@@ -71,7 +71,7 @@ export interface PlaceOrderOnceResult {
 }
 
 export const UNCONFIRMED_ORDER_MESSAGE =
-  'The internet is weak, so we could not confirm your order yet. Please press Place Order again — you will not get two orders.';
+  'The internet is weak, so we could not confirm your order yet. Please press the button again — you will not get two orders.';
 
 /** The order may or may not exist; pressing again is safe. */
 export class OrderUnconfirmedError extends Error {

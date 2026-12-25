@@ -19,6 +19,7 @@ import { asyncHandler } from '../middleware';
 import { successResponse, notFoundResponse, errorResponse, createdResponse } from '../utils/response';
 import { parsePagination } from '../utils/validators';
 import logger from '../utils/logger';
+import { checkoutReply, claimCheckout, findCheckoutOrder, rememberCheckout } from '../utils/orderCheckout';
 import { fetchGlobalSettings, ATTA_CHAKKI_ENABLED_KEY } from '../utils/siteSettings';
 
 /**
@@ -151,6 +152,8 @@ export const createAttaRequest = asyncHandler(async (req: Request, res: Response
     wheat_description,
     flour_type = 'fine',
     special_instructions,
+    checkout_id,
+    content_tag,
   } = req.body;
 
   // Validate wheat quantity
@@ -174,8 +177,14 @@ export const createAttaRequest = asyncHandler(async (req: Request, res: Response
   // Calculate charges from database configuration
   const charges = await calculateAttaCharges(wheat_quantity_kg);
 
-  const result = await query(
-    `INSERT INTO atta_requests (
+  // One press = one wheat pickup, however often it is sent (utils/orderCheckout.ts).
+  const checkout = { ownerId: req.user.id, kind: 'atta' as const, checkoutId: checkout_id, contentTag: content_tag };
+  const userId = req.user.id;
+  const { repeat, row } = await withTransaction(async (client) => {
+    const already = await claimCheckout(client, checkout);
+    if (already) return { repeat: already, row: null };
+    const result = await client.query(
+      `INSERT INTO atta_requests (
       user_id, address_id,
       wheat_quality, wheat_quantity_kg, wheat_description,
       flour_type, flour_quantity_expected_kg, special_instructions,
@@ -183,21 +192,42 @@ export const createAttaRequest = asyncHandler(async (req: Request, res: Response
     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
     RETURNING *`,
     [
-      req.user.id, address_id,
+      userId, address_id,
       wheat_quality, wheat_quantity_kg, wheat_description,
       flour_type, flour_quantity_expected_kg, special_instructions,
       charges.serviceCharge, charges.millingCharge, charges.deliveryCharge, charges.totalAmount,
     ]
-  );
+    );
+    await rememberCheckout(client, checkout, result.rows[0].id);
+    return { repeat: null, row: result.rows[0] };
+  });
+
+  if (repeat) {
+    logger.info('Atta request repeat answered with the first one', { userId: req.user.id, requestId: repeat.id });
+    const { order_number: request_number, ...rest } = repeat;
+    return successResponse(res, { ...rest, request_number, already_placed: true }, 'Atta request already created');
+  }
 
   logger.info('Atta request created', {
     userId: req.user.id,
-    requestId: result.rows[0].id,
+    requestId: row.id,
     wheatQuantityKg: wheat_quantity_kg,
     charges
   });
 
-  createdResponse(res, result.rows[0], 'Atta request created successfully');
+  createdResponse(res, row, 'Atta request created successfully');
+});
+
+/**
+ * Did this checkout already become a request?
+ * GET /api/atta-requests/checkout/:checkoutId
+ */
+export const getAttaCheckout = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user) {
+    return errorResponse(res, 'Authentication required', 401);
+  }
+  const found = await findCheckoutOrder(req.user.id, req.params.checkoutId, 'atta');
+  return successResponse(res, found ? checkoutReply(found) : { order: null }, 'Checkout');
 });
 
 /**

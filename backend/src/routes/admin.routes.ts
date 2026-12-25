@@ -21,7 +21,7 @@ import * as serviceAreasController from '../controllers/admin/serviceAreas.contr
 import * as basketsController from '../controllers/admin/baskets.controller';
 import * as franchiseController from '../controllers/franchise.controller';
 import * as marketingController from '../controllers/marketing.controller';
-import { duplicateSubmitGuard } from '../middleware/duplicateSubmitGuard';
+import { duplicateSubmitGuard, duplicateSubmitGuardWithoutCheckout } from '../middleware/duplicateSubmitGuard';
 import {
   authenticate,
   requireAdmin,
@@ -248,9 +248,10 @@ router.delete('/categories/:id', adminController.deleteCategory);
 router.post(
   '/whatsapp-orders',
   validate(adminSchemas.createWhatsappOrder),
-  duplicateSubmitGuard,
+  duplicateSubmitGuardWithoutCheckout,
   adminController.createWhatsappOrder
 );
+router.get('/whatsapp-orders/checkout/:checkoutId', validate(orderSchemas.checkoutParam, 'params'), adminController.getOfficeCheckoutOrder);
 
 // Addresses
 router.get('/addresses', adminController.getAdminAddresses);
@@ -331,7 +332,8 @@ router.get('/restaurants', restaurantsController.getRestaurants);
 // Specific sub-routes MUST precede '/restaurants/:id' so 'orders'/'dashboard'/
 // 'settings' aren't captured as an :id.
 router.get('/restaurants/orders', restaurantsController.getRestaurantOrders);
-router.post('/restaurants/orders', adminRateLimiter, validate(adminSchemas.createRestaurantOrder), duplicateSubmitGuard, restaurantsController.createAdminRestaurantOrder);
+router.get('/restaurants/orders/checkout/:checkoutId', validate(orderSchemas.checkoutParam, 'params'), adminController.getOfficeCheckoutOrder);
+router.post('/restaurants/orders', adminRateLimiter, validate(adminSchemas.createRestaurantOrder), duplicateSubmitGuardWithoutCheckout, restaurantsController.createAdminRestaurantOrder);
 router.put('/restaurants/orders/:id/status', adminRateLimiter, restaurantsController.updateRestaurantOrderStatus);
 router.get('/restaurants/dashboard', restaurantsController.getRestaurantDashboard);
 router.get('/restaurants/settings', restaurantsController.getRestaurantSettings);

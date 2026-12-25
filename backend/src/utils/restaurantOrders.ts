@@ -58,6 +58,8 @@ export interface PlaceRestaurantOrderOpts {
   /** One checkout = one order (utils/orderCheckout.ts); absent on older clients. */
   checkoutId?: string | null;
   contentTag?: string | null;
+  /** Whose checkout it is: the staff member when the office types the order in; default the restaurant. */
+  checkoutOwnerId?: string;
 }
 
 /**
@@ -149,7 +151,7 @@ export async function placeRestaurantOrder(
     // A client that sends a checkout id is told apart by that id alone: the
     // same id is the same order, however late the repeat comes, and a new id
     // is a new order even if it looks the same.
-    const checkout = { ownerId: restaurantId, checkoutId: opts.checkoutId, contentTag: opts.contentTag };
+    const checkout = { ownerId: opts.checkoutOwnerId ?? restaurantId, checkoutId: opts.checkoutId, contentTag: opts.contentTag };
     const alreadyPlaced = await claimCheckout(client, checkout);
     if (alreadyPlaced) return { order: alreadyPlaced, restaurant, duplicate: true };
 

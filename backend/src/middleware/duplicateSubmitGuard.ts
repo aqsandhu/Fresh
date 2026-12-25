@@ -18,6 +18,7 @@ import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { query } from '../config/database';
 import { ConflictError } from './errorHandler';
+import { hasOrderCheckouts } from '../utils/orderCheckout';
 import logger from '../utils/logger';
 
 export const DUPLICATE_WINDOW_MS = Math.max(1000, Number(process.env.DUPLICATE_SUBMIT_WINDOW_MS) || 15000);
@@ -106,4 +107,15 @@ export const duplicateSubmitGuard = async (req: Request, res: Response, next: Ne
     query(`DELETE FROM request_guards WHERE expires_at < NOW() - INTERVAL '1 hour'`).catch(() => {});
   }
   next();
+};
+
+/**
+ * For routes where one checkout = one order (utils/orderCheckout.ts): a request
+ * that carries a checkout id needs no guessing — a repeat is answered with the
+ * order it already became. This guard would refuse that repeat with a 409, so
+ * it only looks after clients that send no id.
+ */
+export const duplicateSubmitGuardWithoutCheckout = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  if (req.body?.checkout_id && (await hasOrderCheckouts())) return next();
+  return duplicateSubmitGuard(req, res, next);
 };

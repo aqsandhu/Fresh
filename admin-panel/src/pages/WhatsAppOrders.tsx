@@ -248,9 +248,17 @@ export const WhatsAppOrders: React.FC = () => {
 
   const createMutation = useMutation({
     mutationFn: whatsappService.createOrder,
-    onSuccess: () => {
+    onSuccess: (placed) => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
-      toast.success('WhatsApp order placed — visible in Orders');
+      if (placed?.outcome === 'previous') {
+        toast(`Only order #${placed.orderNumber ?? ''} is placed — this form was not sent.`);
+        return;
+      }
+      toast.success(
+        placed?.outcome === 'repeat'
+          ? `Order #${placed.orderNumber ?? ''} was already placed — no second order was made`
+          : 'WhatsApp order placed — visible in Orders'
+      );
       resetForm();
     },
     onError: (errCaught: unknown) => {

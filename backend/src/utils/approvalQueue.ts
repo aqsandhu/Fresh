@@ -70,7 +70,9 @@ export async function enqueueApproval(
     file: file?.url ? { url: file.url, mimetype: file.mimetype ?? null, originalname: file.originalname ?? null } : null,
   };
   const scope = await resolveCityScope(req);
-  const fingerprint = crypto.createHash('sha256').update(`${key}|${requester}|${JSON.stringify(payload)}`).digest('hex');
+  // The checkout id is new for every press: without it the same entry stays one request.
+  const { checkout_id: _id, content_tag: _tag, ...entry } = payload.body;
+  const fingerprint = crypto.createHash('sha256').update(`${key}|${requester}|${JSON.stringify({ ...payload, body: entry })}`).digest('hex');
   const value = Math.round((Number.isFinite(opts.value) ? opts.value : 0) * 100) / 100;
   const ins = await query(
     `INSERT INTO approval_requests (city_id, kind, label, value, replay_key, payload, fingerprint, requested_by)

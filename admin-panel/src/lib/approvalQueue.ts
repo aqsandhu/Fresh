@@ -9,6 +9,8 @@
  */
 export class QueuedForApproval extends Error {
   readonly queued = true;
+  /** The server DID answer (placeOrderOnce must not send the entry again). */
+  readonly status = 202;
   constructor(message: string, readonly requestId: string | null) {
     super(message);
     this.name = 'QueuedForApproval';

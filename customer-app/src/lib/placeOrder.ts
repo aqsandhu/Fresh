@@ -22,13 +22,16 @@ export async function sendOrder(body: Record<string, string>): Promise<CheckoutR
   return { ...data, order: data?.order || data };
 }
 
-export async function lookupOrder(checkoutId: string): Promise<CheckoutReply | null> {
+/** What became of this checkout? null = nothing was placed. */
+export async function lookupCheckout(path: '/orders' | '/atta-requests', checkoutId: string): Promise<CheckoutReply | null> {
   // _netRetried: placeOrderOnce repeats the question itself (see services/api.ts).
   const config = { timeout: LOOKUP_TIMEOUT_MS, _netRetried: true } as AxiosRequestConfig;
-  const res = await apiClient.get(`/orders/checkout/${checkoutId}`, config);
+  const res = await apiClient.get(`${path}/checkout/${checkoutId}`, config);
   const data = res.data?.data as CheckoutReply | undefined;
   return data?.order ? data : null;
 }
+
+export const lookupOrder = (checkoutId: string) => lookupCheckout('/orders', checkoutId);
 
 /** An earlier press did go through and the cart is different now: the customer decides, we never guess. */
 export function askPlaceAnother(previous: CheckoutOrder): Promise<boolean> {

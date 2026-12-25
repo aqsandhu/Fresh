@@ -1,3 +1,5 @@
+import { placeOrderOnce } from '@freshbazar/shared-types';
+import { askPlaceAnother, lookupCheckout, phoneCheckoutStorage } from '@/lib/placeOrder';
 import apiClient, { handleApiError } from './api';
 import { ApiResponse, AttaRequest, AttaRequestStatus, DeliverySlot, PaginatedResponse, Address } from '@app-types';
 
@@ -101,9 +103,21 @@ class AttaService {
         flour_type: data.flourType || 'fine',
         special_instructions: data.specialInstructions,
       };
-      const response = await apiClient.post('/atta-requests', body);
-      const raw = response.data;
-      return { success: true, data: mapBackendAttaRequest(raw.data) };
+      // One press = one wheat pickup, also on a weak signal.
+      let row: Record<string, any> | undefined;
+      const { order } = await placeOrderOnce({
+        storage: phoneCheckoutStorage,
+        scope: 'atta',
+        content: body,
+        send: async (ref) => {
+          const sent = (await apiClient.post('/atta-requests', { ...body, ...ref })).data?.data;
+          row = sent;
+          return { order: { ...sent, order_number: sent?.request_number }, already_placed: sent?.already_placed, content_tag: sent?.content_tag };
+        },
+        lookup: (id) => lookupCheckout('/atta-requests', id),
+        confirmAnother: askPlaceAnother,
+      });
+      return { success: true, data: mapBackendAttaRequest(row?.id === order.id ? row : order) };
     } catch (error) {
       throw handleApiError(error);
     }

@@ -4,11 +4,12 @@
 
 import { Router } from 'express';
 import * as attaController from '../controllers/atta.controller';
-import { duplicateSubmitGuard } from '../middleware/duplicateSubmitGuard';
+import { duplicateSubmitGuardWithoutCheckout } from '../middleware/duplicateSubmitGuard';
 import {
   authenticate,
   validate,
   attaSchemas,
+  orderSchemas,
 } from '../middleware';
 
 const router = Router();
@@ -25,11 +26,12 @@ router.use(authenticate);
 router.get('/track/:id', attaController.trackAttaRequest);
 
 router.get('/', attaController.getAttaRequests);
+router.get('/checkout/:checkoutId', validate(orderSchemas.checkoutParam, 'params'), attaController.getAttaCheckout);
 router.get('/:id', attaController.getAttaRequestById);
 router.post(
   '/',
   validate(attaSchemas.create),
-  duplicateSubmitGuard, // after validation: three taps = one wheat pickup (A34)
+  duplicateSubmitGuardWithoutCheckout, // after validation: three taps = one wheat pickup (A34)
   attaController.createAttaRequest
 );
 router.put('/:id/cancel', attaController.cancelAttaRequest);

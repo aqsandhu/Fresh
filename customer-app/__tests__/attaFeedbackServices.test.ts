@@ -28,6 +28,17 @@ describe('atta chakki', () => {
     expect(res.data!.pickupAddress.fullAddress).toBe('House 5');
   });
 
+  it('the answer to a request is lost → it is found, not sent twice', async () => {
+    let sent: any;
+    mockApi.post.mockImplementation(async (_url: string, body: any) => { sent = body; throw new Error('Network Error'); });
+    mockApi.get.mockImplementation(async (url: string) =>
+      url === `/atta-requests/checkout/${sent.checkout_id}`
+        ? { data: { data: { order: { id: 'a9', status: 'pending_pickup' }, already_placed: true, content_tag: sent.content_tag } } }
+        : { data: { data: { order: null } } });
+    expect((await attaService.createRequest({ addressId: 'ad1', wheatQuantityKg: 20 } as never)).data!.id).toBe('a9');
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+  });
+
   it('list, detail, cancel, track', async () => {
     mockApi.get.mockResolvedValueOnce({ data: { data: [{ id: 'a1', wheat_quantity_kg: 0 }], meta: { total: 1 } } });
     const list = (await attaService.getRequests()).data!;

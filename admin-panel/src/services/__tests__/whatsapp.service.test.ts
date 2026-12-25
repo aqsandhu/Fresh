@@ -26,8 +26,12 @@ describe('whatsappService', () => {
 
   it('creates the order and returns the server answer', async () => {
     mockApi.post.mockResolvedValueOnce({ success: true, data: { id: 'o1' } });
-    await expect(whatsappService.createOrder({ whatsappNumber: '0300', items: [] } as any)).resolves.toEqual({ id: 'o1' });
-    expect(mockApi.post).toHaveBeenCalledWith('/admin/whatsapp-orders', { whatsappNumber: '0300', items: [] });
+    await expect(whatsappService.createOrder({ whatsappNumber: '0300', items: [] } as any)).resolves.toEqual({ id: 'o1', outcome: 'placed' });
+    expect(mockApi.post).toHaveBeenCalledWith(
+      '/admin/whatsapp-orders',
+      { whatsappNumber: '0300', items: [], checkout_id: expect.any(String), content_tag: expect.any(String) }, // one press = one order
+      { quiet: true },
+    );
   });
 
   it('a refusal keeps the server reason', async () => {

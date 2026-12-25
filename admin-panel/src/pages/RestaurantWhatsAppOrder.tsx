@@ -128,10 +128,18 @@ export const RestaurantWhatsAppOrder: React.FC = () => {
         items: validItems.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit, quality: i.quality })),
         customerNotes: notes.trim() || undefined,
       }),
-    onSuccess: () => {
+    onSuccess: (placed) => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['restaurant-orders'] });
-      toast.success('Restaurant order placed — visible in Orders → Restaurants');
+      if (placed?.outcome === 'previous') {
+        toast(`Only order #${placed.orderNumber ?? ''} is placed — this form was not sent.`);
+        return;
+      }
+      toast.success(
+        placed?.outcome === 'repeat'
+          ? `Order #${placed.orderNumber ?? ''} was already placed — no second order was made`
+          : 'Restaurant order placed — visible in Orders → Restaurants'
+      );
       reset();
     },
     onError: (e: unknown) => toast.error(errorView(e)?.response?.data?.message || errorView(e)?.message || 'Failed to place order'),

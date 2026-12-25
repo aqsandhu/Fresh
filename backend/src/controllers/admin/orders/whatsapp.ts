@@ -4,7 +4,7 @@ import { asCaughtError } from '../../../utils/caughtError';
 import { Request, Response } from 'express';
 import { withTransaction } from '../../../config/database';
 import { asyncHandler } from '../../../middleware';
-import { errorResponse, createdResponse } from '../../../utils/response';
+import { errorResponse, createdResponse, successResponse } from '../../../utils/response';
 import { emitOrderEventToAdmins } from '../../../config/socket';
 import logger from '../../../utils/logger';
 import { resolveCityScope, orderInScope } from '../../../utils/cityScope';
@@ -30,6 +30,16 @@ import { ensureControlColumns } from '../../../config/controlSchema';
 import { validateAndClaimTimeSlot } from '../../../utils/timeSlots';
 import { approvalForValue } from '../../../utils/adminApproval';
 import { hasUrgentDeliveryColumns } from '../../../config/orderSchema';
+import { checkoutReply, claimCheckout, findCheckoutOrder, rememberCheckout, type CheckoutOrderRow } from '../../../utils/orderCheckout';
+
+/**
+ * Did this checkout of the signed-in staff member already become an order?
+ * GET /api/admin/whatsapp-orders/checkout/:checkoutId (and .../restaurants/orders/checkout/:checkoutId)
+ */
+export const getOfficeCheckoutOrder = asyncHandler(async (req: Request, res: Response) => {
+  const found = await findCheckoutOrder(req.user!.id, req.params.checkoutId);
+  return successResponse(res, found ? checkoutReply(found) : { order: null }, 'Checkout');
+});
 
 export const createWhatsappOrder = asyncHandler(async (req: Request, res: Response) => {
   const {
@@ -50,7 +60,12 @@ export const createWhatsappOrder = asyncHandler(async (req: Request, res: Respon
     // original; per-item `override_price` lets the admin send it free or partial.
     replacement_for_order_id,
     complaint_id,
+    checkout_id,
+    content_tag,
   } = req.body;
+  // One press = one order, however often it is sent (utils/orderCheckout.ts).
+  const checkout = { ownerId: req.user!.id, checkoutId: checkout_id, contentTag: content_tag };
+  let alreadyPlaced = null as CheckoutOrderRow | null;
 
   if (!Array.isArray(items) || items.length === 0) {
     return errorResponse(res, 'Add at least one item.', 400);
@@ -78,6 +93,9 @@ export const createWhatsappOrder = asyncHandler(async (req: Request, res: Respon
   let order;
   try {
     order = await withTransaction(async (client) => {
+      alreadyPlaced = await claimCheckout(client, checkout);
+      if (alreadyPlaced) return null;
+
       // ── Resolve the customer: prefer the looked-up account, else find-or-
       //    create one from the phone so WhatsApp orders for unregistered
       //    customers still become real, trackable orders. ───────────────────
@@ -310,6 +328,7 @@ export const createWhatsappOrder = asyncHandler(async (req: Request, res: Respon
         ]
       );
       const o = orderRes.rows[0];
+      await rememberCheckout(client, checkout, o.id);
 
       if (isUrgent && (await hasUrgentDeliveryColumns())) {
         await client.query(`UPDATE orders SET is_urgent_delivery = TRUE, urgent_delivery_eta = $1 WHERE id = $2`, [urgentEta || null, o.id]);
@@ -389,6 +408,11 @@ export const createWhatsappOrder = asyncHandler(async (req: Request, res: Respon
     const err = asCaughtError(errCaught);
     if (err?.http === 400) return errorResponse(res, err.message, 400);
     throw err;
+  }
+
+  if (alreadyPlaced) {
+    logger.info('WhatsApp order repeat answered with the first order', { orderId: alreadyPlaced.id, by: req.user?.id });
+    return successResponse(res, { ...alreadyPlaced, already_placed: true }, 'WhatsApp order already placed');
   }
 
   logger.info('WhatsApp order placed as real order', { orderId: order.id, by: req.user?.id });

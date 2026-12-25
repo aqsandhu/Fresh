@@ -120,6 +120,8 @@ suite('one checkout = one order', () => {
       DB_SSL: 'false',
       PORT,
       NODE_ENV: 'development',
+      ADMIN_PHONE: '03001112222',
+      ADMIN_PASSWORD: 'Admin12345',
       JWT_SECRET: process.env.JWT_SECRET || 'e'.repeat(64),
       JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || 'f'.repeat(64),
       OTP_BYPASS_ENABLED: 'true',
@@ -336,8 +338,110 @@ suite('one checkout = one order', () => {
     expect(await ordersOf(p)).toBe(3);
   });
 
+  describe('orders the office types in, and Atta Chakki', () => {
+    let owner = '';
+    beforeAll(async () => {
+      let s = await api('POST', '/admin/login', null, { phone: '03001112222', password: 'Admin12345' });
+      if (s.data?.requires_otp) s = await api('POST', '/admin/login', null, { phone: '03001112222', password: 'Admin12345', otp: OTP });
+      owner = s.data.tokens.accessToken;
+    });
+    /** The answer of the first try is lost (or nothing came at all); then the staff member presses again. */
+    const officePress = (o: { storage: CheckoutStorage; url: string; body: object; net?: Fate[]; token?: string }) => {
+      const fates = [...(o.net ?? [])];
+      const over = async (send: () => Promise<Res>) => {
+        const fate = fates.shift() ?? 'ok';
+        if (fate === 'request-lost') throw new Error('Network Error');
+        const res = await send();
+        if (fate === 'answer-lost') throw new Error('timeout');
+        if (res.status >= 400) throw Object.assign(new Error(res.body?.message), { status: res.status });
+        return res;
+      };
+      return placeOrderOnce({
+        storage: o.storage,
+        scope: o.url,
+        content: o.body,
+        send: async (ref) => {
+          const d = (await over(() => api('POST', o.url, o.token ?? owner, { ...o.body, ...ref }))).data;
+          return { order: { ...d, order_number: d.order_number ?? d.request_number }, already_placed: d.already_placed, content_tag: d.content_tag };
+        },
+        lookup: async (id) => {
+          const d = (await over(() => api('GET', `${o.url}/checkout/${id}`, o.token ?? owner))).data;
+          return d?.order ? (d as CheckoutReply) : null;
+        },
+        confirmAnother: async () => false,
+        wait: async () => undefined,
+      });
+    };
+    const cut: Fate[] = ['answer-lost', 'request-lost', 'request-lost'];
+
+    it('a WhatsApp order for a new customer: a repeat within 15 seconds is the same order (no 409), and one long after too', async () => {
+      const p = await product('office', 20);
+      const number = phone();
+      const body = { whatsapp_number: number, customer_name: 'Phone Caller', address_text: 'House 1, GT Road', items: [{ product_id: p, quantity: 2, unit: 'full', quality: 'A' }] };
+      const store = memory();
+      await expect(officePress({ storage: store, url: '/admin/whatsapp-orders', body, net: cut })).rejects.toMatchObject({ unconfirmed: true });
+      expect(await ordersOf(p)).toBe(1);
+      // The raw repeat, as the network would deliver it a second time.
+      const kept = JSON.parse([...store.map.values()][0]);
+      const raw = await api('POST', '/admin/whatsapp-orders', owner, { ...body, checkout_id: kept.id, content_tag: kept.tag });
+      expect(raw.status).toBe(200);
+      expect(raw.data.already_placed).toBe(true);
+      // Long after the 15-second guard has forgotten it.
+      await db.query(`update request_guards set expires_at = now() - interval '1 minute'`);
+      const again = await officePress({ storage: store, url: '/admin/whatsapp-orders', body });
+      expect(again.outcome).toBe('repeat');
+      expect(await ordersOf(p)).toBe(1);
+      expect(await reserved(p)).toBe(2);
+      expect(Number(await one(`select count(*) from addresses a join users u on u.id = a.user_id where u.phone like '%' || $1`, [number.slice(1)]))).toBe(1);
+      // The caller rings again and wants the same once more: a new press is a new order at once.
+      const second = await officePress({ storage: store, url: '/admin/whatsapp-orders', body });
+      expect(second.outcome).toBe('placed');
+      expect(await ordersOf(p)).toBe(2);
+    });
+
+    it('a restaurant order typed in by the office: the same', async () => {
+      const p = await product('office-b2b', 100);
+      await db.query(`update products set available_for_restaurants = true, restaurant_enabled_a = true, restaurant_price_a = 250 where id = $1`, [p]);
+      const restaurant = await one(`insert into restaurants (business_name, phone, pin_hash, address, city, city_id, status) values ($1, $2, 'x', 'GT Road', 'Gujrat', $3, 'approved') returning id`,
+        [`Office ${tag}`, `+92${phone().slice(1)}`, cityId]);
+      const body = { restaurant_id: restaurant, items: [{ product_id: p, quantity: 5, unit: 'full', quality: 'A' }] };
+      const store = memory();
+      await expect(officePress({ storage: store, url: '/admin/restaurants/orders', body, net: cut })).rejects.toMatchObject({ unconfirmed: true });
+      expect((await officePress({ storage: store, url: '/admin/restaurants/orders', body })).outcome).toBe('repeat');
+      expect(await ordersOf(p)).toBe(1);
+      expect((await officePress({ storage: store, url: '/admin/restaurants/orders', body })).outcome).toBe('placed');
+      expect(await ordersOf(p)).toBe(2);
+    });
+
+    it('an Atta Chakki request: a lost answer, a lost request, six at once — one pickup each; a second one on purpose is a second one', async () => {
+      const before = await one(`select value from site_settings where key = 'atta_chakki_enabled' and city_id is null`);
+      await db.query(`insert into site_settings (key, value) values ('atta_chakki_enabled', 'true') on conflict (key) where city_id is null do update set value = 'true'`);
+      try {
+        const count = async () => Number(await one(`select count(*) from atta_requests where user_id = $1`, [customerId]));
+        const start = await count();
+        const o = { url: '/atta-requests', token: customer, body: { address_id: address, wheat_quantity_kg: 20 } };
+        const store = memory();
+        expect((await officePress({ ...o, storage: store, net: ['answer-lost'] })).outcome).toBe('repeat');
+        expect(await count()).toBe(start + 1);
+        expect((await officePress({ ...o, storage: store, net: ['request-lost'] })).outcome).toBe('placed');
+        expect(await count()).toBe(start + 2);
+        const ref = { checkout_id: randomUUID(), content_tag: 'six' };
+        const six = await Promise.all(Array.from({ length: 6 }, () => api('POST', '/atta-requests', customer, { ...o.body, ...ref })));
+        expect(six.map((r) => r.status).sort()).toEqual([200, 200, 200, 200, 200, 201]);
+        expect(new Set(six.map((r) => r.data.request_number)).size).toBe(1);
+        expect(await count()).toBe(start + 3);
+        // An older app without an id still orders, and keeps its 15-second guard.
+        const old = { ...o.body, wheat_quantity_kg: 33 };
+        expect((await api('POST', '/atta-requests', customer, old)).status).toBe(201);
+        expect((await api('POST', '/atta-requests', customer, old)).status).toBe(409);
+      } finally {
+        await db.query(`update site_settings set value = $1 where key = 'atta_chakki_enabled' and city_id is null`, [before ?? 'false']);
+      }
+    });
+  });
+
   it('the books still balance: every order of this customer has lines, and no checkout row is left without its order', async () => {
     expect(Number(await one(`select count(*) from orders o where o.user_id = $1 and not exists (select 1 from order_items i where i.order_id = o.id)`, [customerId]))).toBe(0);
-    expect(Number(await one(`select count(*) from order_checkouts c left join orders o on o.id = c.order_id where o.id is null`))).toBe(0);
+    expect(Number(await one(`select count(*) from order_checkouts c left join orders o on o.id = c.order_id left join atta_requests a on a.id = c.atta_request_id where o.id is null and a.id is null`))).toBe(0);
   });
 });

@@ -52,7 +52,11 @@ function cloneFormData(source: FormData): FormData {
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   _retried?: boolean;
   _formDataBackup?: FormData;
+  /** The caller follows up on a missing answer itself — no "server unreachable" toast. */
+  quiet?: boolean;
 };
+
+export type CallOptions = { quiet?: boolean; timeout?: number };
 
 // Create axios instance. In cookie mode the session rides in HttpOnly
 // cookies (withCredentials) instead of a JS-readable bearer token.
@@ -202,6 +206,8 @@ apiClient.interceptors.response.use(
     } else if (error.response?.status === 403) {
       // The server says WHY ("Only the super admin can add a city") — show it.
       toast.error(serverMessage || 'You do not have permission to perform this action');
+    } else if (!error.response && original?.quiet) {
+      // The caller asks the server again and tells the user itself.
     } else if (!error.response && !axios.isCancel(error)) {
       // No answer at all — say so instead of "Something went wrong".
       toast.error(new ServerUnreachableError().message, { id: 'server-unreachable' });
@@ -253,11 +259,11 @@ export function sendWriteOnce<T>(method: string, url: string, data: unknown, sen
 }
 
 export const api = {
-  get: <T>(url: string, params?: object) => 
-    apiClient.get<T>(url, { params }).then(res => res.data),
+  get: <T>(url: string, params?: object, options?: CallOptions) => 
+    apiClient.get<T>(url, { params, ...options }).then(res => res.data),
   
-  post: <T>(url: string, data?: object) => 
-    sendWriteOnce('POST', url, data, () => apiClient.post<T>(url, data).then(res => res.data)),
+  post: <T>(url: string, data?: object, options?: CallOptions) => 
+    sendWriteOnce('POST', url, data, () => (options ? apiClient.post<T>(url, data, options) : apiClient.post<T>(url, data)).then(res => res.data)),
   
   put: <T>(url: string, data?: object) => 
     sendWriteOnce('PUT', url, data, () => apiClient.put<T>(url, data).then(res => res.data)),

@@ -223,7 +223,7 @@ export const getRestaurantOrders = asyncHandler(async (req: Request, res: Respon
 /** POST /api/admin/restaurants/orders — place a restaurant order on its behalf (WhatsApp entry). */
 export const createAdminRestaurantOrder = asyncHandler(async (req: Request, res: Response) => {
   const scope = await resolveCityScope(req);
-  const { restaurant_id, items, customer_notes } = req.body;
+  const { restaurant_id, items, customer_notes, checkout_id, content_tag } = req.body;
 
   if (!restaurant_id) return errorResponse(res, 'Select a restaurant.', 400);
 
@@ -240,7 +240,12 @@ export const createAdminRestaurantOrder = asyncHandler(async (req: Request, res:
   let restaurant;
   let duplicate = false;
   try {
-    ({ order, restaurant, duplicate } = await placeRestaurantOrder(restaurant_id, items, { customerNotes: customer_notes }));
+    ({ order, restaurant, duplicate } = await placeRestaurantOrder(restaurant_id, items, {
+      customerNotes: customer_notes,
+      checkoutId: checkout_id,
+      contentTag: content_tag,
+      checkoutOwnerId: req.user!.id,
+    }));
   } catch (errCaught: unknown) {
     const err = asCaughtError(errCaught);
     if (err?.http === 400) return errorResponse(res, err.message, 400);
@@ -249,7 +254,7 @@ export const createAdminRestaurantOrder = asyncHandler(async (req: Request, res:
 
   if (duplicate) {
     // Same order submitted twice in a few seconds — return the one that exists.
-    return successResponse(res, order, 'Order placed');
+    return successResponse(res, { ...order, already_placed: true }, 'Order placed');
   }
 
   logger.info('Admin placed restaurant order', { orderId: order.id, restaurantId: restaurant.id, by: req.user?.id });

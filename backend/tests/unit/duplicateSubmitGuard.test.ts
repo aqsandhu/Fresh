@@ -5,7 +5,7 @@ jest.mock('@/config/database', () => ({ query: (...a: unknown[]) => mockQuery(..
 jest.mock('@/utils/logger', () => ({ __esModule: true, default: { warn: jest.fn(), info: jest.fn(), error: jest.fn() } }));
 
 import { EventEmitter } from 'events';
-import { duplicateSubmitGuard, requestFingerprint, stableJson } from '@/middleware/duplicateSubmitGuard';
+import { duplicateSubmitGuard, duplicateSubmitGuardWithoutCheckout, requestFingerprint, stableJson } from '@/middleware/duplicateSubmitGuard';
 import { ConflictError } from '@/middleware/errorHandler';
 
 const req = (body: unknown, extra: Record<string, unknown> = {}) =>
@@ -90,4 +90,20 @@ it('a request that went to the approval queue (202) is released — the queue me
   r1.emit('finish');
   await new Promise((r) => setTimeout(r, 0));
   expect(await run(req({ amount: 6000 }))).toBeUndefined();
+});
+
+it('a request with a checkout id is left to the order itself (a repeat must get its order, not a 409); without one it is guarded', async () => {
+  fakeTable();
+  const table = mockQuery.getMockImplementation()!;
+  mockQuery.mockImplementation(async (sql: string, params: unknown[] = []) =>
+    /information_schema/.test(sql) ? { rows: [{}], rowCount: 1 } : table(sql, params));
+  const go = async (body: unknown) => {
+    let err: unknown = 'not-called';
+    await duplicateSubmitGuardWithoutCheckout(req(body), res() as never, (e?: unknown) => { err = e; });
+    return err;
+  };
+  expect(await go({ a: 1, checkout_id: 'x' })).toBeUndefined();
+  expect(await go({ a: 1, checkout_id: 'x' })).toBeUndefined();
+  expect(await go({ a: 1 })).toBeUndefined();
+  expect(await go({ a: 1 })).toBeInstanceOf(ConflictError);
 });

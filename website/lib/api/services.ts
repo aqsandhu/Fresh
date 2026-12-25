@@ -1,5 +1,6 @@
 // Work as rider, restaurant, atta chakki, franchise — moved from api.ts (W21: only the place changed, not the behaviour).
 
+import type { CheckoutReply } from '@freshbazar/shared-types'
 import type { RestaurantInfo } from '@/lib/restaurantSession'
 import { AttaChakkiRequest } from '@/types'
 import { withCityParams, api } from './shared'
@@ -66,9 +67,18 @@ export const attaChakkiApi = {
     flour_type?: string
     wheat_quality?: string
     special_instructions?: string
+    /** One press = one request (lib/placeOrder.ts placeAttaRequest). */
+    checkout_id?: string
+    content_tag?: string
   }) => {
-    const response = await api.post('/atta-requests', data)
+    const response = await api.post('/atta-requests', data, { timeout: 45_000 })
     return response.data
+  },
+
+  /** What became of this press? null = no request. */
+  getCheckoutRequest: async (checkoutId: string): Promise<CheckoutReply | null> => {
+    const response = await api.get(`/atta-requests/checkout/${checkoutId}`, { timeout: 8_000 })
+    return response.data?.data?.order ? response.data.data : null
   },
 
   getRequestById: async (id: string): Promise<AttaChakkiRequest> => {
