@@ -12,6 +12,7 @@ import {
   reserveProductStock,
   releaseProductReservation,
   commitProductSale,
+  stockStatusSet,
 } from '@/utils/systemStock';
 
 function mockClient(updateRowCount = 1): {
@@ -36,6 +37,19 @@ describe('reservedColumn', () => {
     expect(reservedColumn('B')).toBe('reserved_quantity_b');
     expect(reservedColumn('C')).toBe('reserved_quantity_c');
     expect(reservedColumn('garbage')).toBe('reserved_quantity'); // normalizes to A
+  });
+});
+
+describe('stockStatusSet', () => {
+  it('makes the Quality-A flag follow the new quantity, both ways', () => {
+    const sql = stockStatusSet('stock_quantity', 'stock_quantity + $1');
+    expect(sql).toContain("WHEN stock_quantity + $1 > 0 THEN 'active'");
+    expect(sql).toContain("ELSE 'out_of_stock'");
+  });
+
+  it('is empty for B / C, which have no flag', () => {
+    expect(stockStatusSet('stock_quantity_b', 'stock_quantity_b + $1')).toBe('');
+    expect(stockStatusSet('stock_quantity_c', 'stock_quantity_c - $1')).toBe('');
   });
 });
 

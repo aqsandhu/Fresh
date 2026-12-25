@@ -164,7 +164,7 @@ export const createOrder = asyncHandler(async (req: Request, res: Response) => {
     const orderedProductIds = cartItemsResult.rows.map((r) => r.product_id);
     const lockedProductsResult = await client.query(
       `SELECT id, price, half_kg_price, quarter_kg_price, half_dozen_price,
-              stock_status, is_active, name_en, city_id, primary_image, sku, stock_quantity
+              is_active, name_en, city_id, primary_image, sku, stock_quantity
               ${qualityReady ? ', price_b, price_c, stock_quantity_b, stock_quantity_c' : ''}
               ${catalogV2Ready ? CATALOG_V2_CONSUMER_COLS : ''}
          FROM products
@@ -193,9 +193,10 @@ export const createOrder = asyncHandler(async (req: Request, res: Response) => {
       if (qualityReady && !consumerQualities(product).includes(quality)) {
         throw new BadRequestError(`Selected quality is not available: ${product.name_en}`);
       }
-      // out_of_stock is a Quality-A flag; B/C availability is enforced atomically
-      // by the decrement guard below.
-      if (quality === 'A' && product.stock_status === 'out_of_stock') {
+      // Decided by the quantity, never by the stock_status flag: the flag stayed
+      // 'out_of_stock' after new stock came in and the item could not be ordered.
+      // The exact amount (and B/C) is enforced atomically by the guard below.
+      if (quality === 'A' && !(parseFloat(String(product.stock_quantity)) > 0)) {
         throw new BadRequestError(`Out of stock: ${product.name_en}`);
       }
 

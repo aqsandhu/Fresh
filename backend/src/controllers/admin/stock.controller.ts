@@ -18,7 +18,7 @@ import { asyncHandler } from '../../middleware';
 import { successResponse, errorResponse } from '../../utils/response';
 import { resolveCityScope } from '../../utils/cityScope';
 import { normalizeQuality, qualityStockColumn } from '../../utils/unitPricing';
-import { reservedColumn, recordStockMovement } from '../../utils/systemStock';
+import { reservedColumn, recordStockMovement, stockStatusSet } from '../../utils/systemStock';
 import { moveCentralToOcp, assertOcpServesCity } from '../../utils/ocpStock';
 import { approvalForValue } from '../../utils/adminApproval';
 import { hasCatalogV2Columns } from '../../config/catalogV2Schema';
@@ -276,7 +276,7 @@ export const addStock = asyncHandler(async (req: Request, res: Response) => {
     await withTransaction(async (client) => {
       const p = await lockProductInScope(client, product_id, scope);
       const stockCol = qualityStockColumn(quality);
-      await client.query(`UPDATE products SET ${stockCol} = ${stockCol} + $1, updated_at = NOW() WHERE id = $2`, [qty, product_id]);
+      await client.query(`UPDATE products SET ${stockCol} = ${stockCol} + $1${stockStatusSet(stockCol, `${stockCol} + $1`)}, updated_at = NOW() WHERE id = $2`, [qty, product_id]);
       await recordStockMovement(client, {
         productId: product_id, quality, cityId: p.city_id, delta: qty, reason: 'adjust',
         createdBy: req.user?.id ?? null, note,
@@ -319,7 +319,7 @@ export const wasteStock = asyncHandler(async (req: Request, res: Response) => {
       if (qty > movable) throw Object.assign(new Error(`Only ${movable} available to waste (rest is reserved or at an OCP).`), { http: 400 });
       const value = qty * priceForQuality(p, quality);
       const approval = await approvalForStock(client, req, value, 'waste');
-      await client.query(`UPDATE products SET ${stockCol} = ${stockCol} - $1, updated_at = NOW() WHERE id = $2`, [qty, product_id]);
+      await client.query(`UPDATE products SET ${stockCol} = ${stockCol} - $1${stockStatusSet(stockCol, `${stockCol} - $1`)}, updated_at = NOW() WHERE id = $2`, [qty, product_id]);
       await recordStockMovement(client, {
         productId: product_id, quality, cityId: p.city_id, delta: -qty, reason: 'waste',
         createdBy: req.user?.id ?? null,
@@ -363,7 +363,10 @@ export const convertQuality = asyncHandler(async (req: Request, res: Response) =
       const value = qty * priceForQuality(p, from);
       const approval = await approvalForStock(client, req, value, 'convert');
       await client.query(
-        `UPDATE products SET ${fromCol} = ${fromCol} - $1, ${toCol} = ${toCol} + $1, updated_at = NOW() WHERE id = $2`,
+        `UPDATE products SET ${fromCol} = ${fromCol} - $1, ${toCol} = ${toCol} + $1
+                ${stockStatusSet(fromCol, `${fromCol} - $1`)}${stockStatusSet(toCol, `${toCol} + $1`)},
+                updated_at = NOW()
+          WHERE id = $2`,
         [qty, product_id]
       );
       await recordStockMovement(client, {

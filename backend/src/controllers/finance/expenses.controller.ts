@@ -14,7 +14,7 @@ import { asyncHandler } from '../../middleware';
 import { successResponse, errorResponse, notFoundResponse } from '../../utils/response';
 import { resolveCityScope } from '../../utils/cityScope';
 import { qualityStockColumn } from '../../utils/unitPricing';
-import { recordStockMovement } from '../../utils/systemStock';
+import { recordStockMovement, stockStatusSet } from '../../utils/systemStock';
 import { ensureFinanceTables } from '../../config/financeSchema';
 import logger from '../../utils/logger';
 import { isThisMonthSql, isTodaySql, localDate, localTs } from '../../utils/businessTime';
@@ -262,7 +262,11 @@ async function applyStockPurchase(
   for (const [q, amt] of grades) {
     if (amt <= 0) continue;
     const col = qualityStockColumn(q);
-    await client.query(`UPDATE products SET ${col} = ${col} + $1, updated_at = NOW() WHERE id = $2`, [amt, d.product_id]);
+    // A sold-out item is on sale again the moment its new stock is entered.
+    await client.query(
+      `UPDATE products SET ${col} = ${col} + $1${stockStatusSet(col, `${col} + $1`)}, updated_at = NOW() WHERE id = $2`,
+      [amt, d.product_id]
+    );
     await recordStockMovement(client, {
       productId: d.product_id, quality: q, cityId, delta: amt, reason: 'purchase',
       createdBy, note: `purchased (grade ${q})`,
