@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, Linking, AppState } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useT, SUPPORTED_LANGUAGES } from '../../i18n';
 import { notificationService } from '../../services/notification.service';
-import { hasForegroundPermission, hasBackgroundPermission } from '../../services/location.service';
+import { useDutyStore } from '../../store/dutyStore';
+import LocationChecklist from '../../components/LocationChecklist';
+import { navigateToLocationSetup } from '../../navigation/navigationUtils';
 import { ScreenHeader, Card, SectionTitle, Badge } from '../../components/ui';
 import Button from '../../components/Button';
 import { colors, radius, spacing, typography, TOUCH_TARGET } from '../../theme';
@@ -18,15 +21,15 @@ const openLink = (url: string) => {
 const SettingsScreen: React.FC = () => {
   const { t, language } = useT();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const { notificationsEnabled, soundEnabled, vibrationEnabled, setLanguage, toggleNotifications, toggleSound, toggleVibration, resetSettings } = useSettingsStore();
-  const [locPerm, setLocPerm] = useState<'always' | 'foreground' | 'denied' | null>(null);
+  const { location, checkLocation } = useDutyStore();
   const [notifPerm, setNotifPerm] = useState<boolean | null>(null);
 
   const refreshPermissions = useCallback(async () => {
-    const [fg, bg, notif] = await Promise.all([hasForegroundPermission(), hasBackgroundPermission(), notificationService.hasPermission()]);
-    setLocPerm(bg ? 'always' : fg ? 'foreground' : 'denied');
-    setNotifPerm(notif);
-  }, []);
+    await checkLocation();
+    setNotifPerm(await notificationService.hasPermission());
+  }, [checkLocation]);
 
   useEffect(() => {
     refreshPermissions();
@@ -57,12 +60,12 @@ const SettingsScreen: React.FC = () => {
   return (
     <View style={styles.container}>
       <ScreenHeader title={t('settings.title')} onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl }]} showsVerticalScrollIndicator={false}>
         <SectionTitle title={t('settings.preferences')} />
         <Card padded={false}>
           <View style={[styles.row, styles.rowBorder]}>
             <Icon name="translate" />
-            <View style={styles.flex}>
+            <View style={styles.beside}>
               <Text style={styles.title}>{t('settings.language')}</Text>
               <Text style={styles.subtitle}>{t('settings.languageHint')}</Text>
             </View>
@@ -85,15 +88,17 @@ const SettingsScreen: React.FC = () => {
             <Icon name="map-marker-outline" />
             <View style={styles.flex}>
               <Text style={styles.title}>{t('settings.location')}</Text>
-              <Text style={styles.subtitle}>{locPerm === 'always' ? t('settings.locationAlways') : locPerm === 'foreground' ? t('settings.locationGranted') : t('settings.locationDenied')}</Text>
+              <Text style={styles.subtitle}>{t('settings.locationHint')}</Text>
+              {location ? <View style={styles.checklist}><LocationChecklist location={location} /></View> : null}
+              {location && !location.ready ? (
+                <Button title={t('location.open')} icon="map-marker-check-outline" size="small" onPress={() => void navigateToLocationSetup()} testID="settings-location" />
+              ) : null}
             </View>
-            <Badge label={locPerm === 'denied' ? t('settings.denied') : t('settings.granted')} tone={locPerm === 'always' ? 'success' : locPerm === 'foreground' ? 'warning' : 'danger'} />
           </View>
           <View style={styles.row}>
             <Icon name="bell-ring-outline" />
-            <View style={styles.flex}>
+            <View style={styles.beside}>
               <Text style={styles.title}>{t('settings.notifPermission')}</Text>
-              <Text style={styles.subtitle}>{notifPerm ? t('settings.granted') : t('settings.denied')}</Text>
             </View>
             <Badge label={notifPerm ? t('settings.granted') : t('settings.denied')} tone={notifPerm ? 'success' : 'danger'} />
           </View>
@@ -160,15 +165,18 @@ const ToggleRow: React.FC<{ icon: keyof typeof MaterialCommunityIcons.glyphMap; 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
+  /** Text with a control beside it; the control goes below when there is no room. */
+  beside: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 130 },
+  checklist: { marginVertical: spacing.md },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
   sectionGap: { marginTop: spacing.xl },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.lg, minHeight: TOUCH_TARGET + 16 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md, padding: spacing.lg, minHeight: TOUCH_TARGET + 16 },
   rowBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   icon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: typography.size.md, fontWeight: typography.weight.semibold, color: colors.text },
   subtitle: { fontSize: typography.size.sm, color: colors.textMuted, marginTop: 2 },
   langGroup: { flexDirection: 'row', backgroundColor: colors.gray200, borderRadius: radius.pill, padding: 3 },
-  langChip: { paddingHorizontal: spacing.md, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  langChip: { paddingHorizontal: spacing.md, minHeight: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   langChipOn: { backgroundColor: colors.gray900 },
   langText: { fontSize: typography.size.sm, fontWeight: typography.weight.semibold, color: colors.textSecondary },
   langTextOn: { color: colors.white },

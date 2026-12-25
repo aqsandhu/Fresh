@@ -1,22 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, Image, TouchableOpacity, TextInput, Linking } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as ImagePicker from 'expo-image-picker';
 import { useTaskStore, QueuedOfflineError } from '../../store/taskStore';
-import { useDutyStore } from '../../store/dutyStore';
+import { useDutyStore, isLocationLocked } from '../../store/dutyStore';
 import { useT, tEnum } from '../../i18n';
 import { socketService } from '../../services/socket.service';
 import { getApiErrorMessage } from '../../services/api';
-import { getAccurateLocation, requestLocationPermissions, MAX_ACCURACY_FOR_PIN } from '../../services/location.service';
+import { getAccurateLocation, requestForegroundLocation, MAX_ACCURACY_FOR_PIN } from '../../services/location.service';
 import Button from '../../components/Button';
 import MapPreview from '../../components/MapPreview';
 import UnsentBanner from '../../components/UnsentBanner';
 import ProblemSheet, { problemLabel } from './ProblemSheet';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import { ScreenHeader, Card, Badge, Banner, BottomActionBar, SectionTitle, InfoRow, Sheet, EmptyState } from '../../components/ui';
-import { BOTTOM_BAR_CONTENT_PADDING } from '../../components/ui/BottomActionBar';
 import { colors, radius, spacing, typography } from '../../theme';
 import { formatCurrency, formatDate, formatSlotRange, formatDateTime, formatTime, openNavigation, openDialer, openWhatsApp, extractPhones } from '../../utils/helpers';
 import { taskStatusTone, taskStatusIcon, isAttaTask, primaryActionFor } from '../../utils/taskMeta';
@@ -27,11 +27,15 @@ type Nav = NativeStackNavigationProp<RootStackParamList>;
 const TaskDetailScreen: React.FC = () => {
   const { t, language } = useT();
   const navigation = useNavigation<Nav>();
+  const insets = useSafeAreaInsets();
   const { taskId } = useRoute<RouteProp<RootStackParamList, 'TaskDetail'>>().params;
 
   const storeTask = useTaskStore((s) => [...s.activeTasks, ...s.completedTasks].find((x) => x.id === taskId) ?? null);
   const { fetchTaskById, markPickedUp, markDelivered, failTask, markArrived, pinLocation, uploadDoorPicture, pendingTaskIds } = useTaskStore();
   const lastFix = useDutyStore((s) => s.lastFix);
+  // Location is not fully on: a NEW task cannot be started. One he already has
+  // in hand goes on as usual, or its cash would never be recorded.
+  const locationLocked = useDutyStore(isLocationLocked);
 
   const [task, setTask] = useState<Task | null>(storeTask);
   const [loading, setLoading] = useState(!storeTask);
@@ -100,13 +104,24 @@ const TaskDetailScreen: React.FC = () => {
   const primary = task ? primaryActionFor(task.status) : null;
   const displayPoint = adjusted ?? task?.location ?? null;
 
+  const locked = locationLocked && task?.status === 'assigned';
+
   // ── Actions ─────────────────────────────────────────────────────────────
+  const openLocationSetup = () => navigation.navigate('LocationSetup');
+
   const handleNavigate = () => {
-    if (task?.location) openNavigation(task.location, task.address).catch(() => {});
+    if (locked) openLocationSetup();
+    else if (task?.location) openNavigation(task.location, task.address).catch(() => {});
   };
 
-  const handlePickup = () => {
+  const handlePickup = async () => {
     if (!task) return;
+    // Read again at the press: he may have changed it a second ago.
+    const location = await useDutyStore.getState().checkLocation();
+    if (location && !location.ready) {
+      openLocationSetup();
+      return;
+    }
     Alert.alert(t('action.pickupConfirmTitle'), t('action.pickupConfirmBody', { orderNumber: taskReference(task) }), [
       { text: t('common.no'), style: 'cancel' },
       {
@@ -228,8 +243,7 @@ const TaskDetailScreen: React.FC = () => {
   const handlePinHere = async () => {
     setIsPinning(true);
     try {
-      const permission = await requestLocationPermissions();
-      if (permission === 'denied') {
+      if (!(await requestForegroundLocation())) {
         Alert.alert(t('duty.permissionTitle'), t('duty.permissionBody'), [
           { text: t('common.cancel'), style: 'cancel' },
           { text: t('common.openSettings'), onPress: () => Linking.openSettings().catch(() => {}) },
@@ -322,12 +336,23 @@ const TaskDetailScreen: React.FC = () => {
         title={`${t(atta ? 'tasks.request' : 'tasks.order')} #${taskReference(task)}`}
         subtitle={isRestaurant && task.restaurantName ? `${t('tasks.restaurant')} · ${task.restaurantName}` : tEnum(language, 'taskType', task.type)}
         onBack={() => navigation.goBack()}
-        right={<Badge label={tEnum(language, 'taskStatus', task.status)} tone={taskStatusTone[task.status]} icon={taskStatusIcon[task.status]} size="lg" />}
+        below={<Badge label={tEnum(language, 'taskStatus', task.status)} tone={taskStatusTone[task.status]} icon={taskStatusIcon[task.status]} />}
       />
 
-      <ScrollView contentContainerStyle={[styles.content, !terminal && { paddingBottom: BOTTOM_BAR_CONTENT_PADDING }]} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, terminal && { paddingBottom: insets.bottom + spacing.xxl }]} showsVerticalScrollIndicator={false}>
         {loadError ? <Banner tone="warning" icon="alert-circle-outline" message={loadError} actionLabel={t('common.retry')} onAction={load} style={styles.block} /> : null}
         <UnsentBanner taskId={task.id} />
+        {!terminal && locationLocked ? (
+          <Banner
+            tone={locked ? 'danger' : 'warning'}
+            icon="map-marker-off-outline"
+            title={t(locked ? 'location.lockedTitle' : 'location.inHandTitle')}
+            message={t(locked ? 'location.lockedBody' : 'location.inHand')}
+            actionLabel={t('location.open')}
+            onAction={openLocationSetup}
+            style={styles.block}
+          />
+        ) : null}
         {task.isUrgent ? <Banner tone="danger" icon="lightning-bolt" title={t('tasks.urgent')} message={t('detail.urgentEta', { eta: task.urgentEta || '—' })} style={styles.block} /> : null}
 
         {/* Order Collection Point — rider collects here and the cash goes here */}
@@ -349,6 +374,7 @@ const TaskDetailScreen: React.FC = () => {
                 riderPoint={lastFix}
                 title={task.address}
                 onNavigate={task.location ? handleNavigate : undefined}
+                navigateLocked={locked}
                 draggable={!terminal}
                 onMarkerDragEnd={(p) => setAdjusted(p)}
                 height={230}
@@ -368,7 +394,7 @@ const TaskDetailScreen: React.FC = () => {
 
             <View style={styles.addressBox}>
               <View style={styles.addressRow}>
-                <View style={styles.flex}>
+                <View style={styles.addressMain}>
                   {isRestaurant && task.restaurantName ? (
                     <View style={styles.restaurantRow}>
                       <MaterialCommunityIcons name="silverware-fork-knife" size={16} color={colors.primaryDark} />
@@ -382,7 +408,7 @@ const TaskDetailScreen: React.FC = () => {
                 {task.houseNumber ? (
                   <View style={styles.houseBlock}>
                     <Text style={styles.houseLabel}>{t('tasks.house')}</Text>
-                    <Text style={styles.houseValue} adjustsFontSizeToFit numberOfLines={1}>{task.houseNumber}</Text>
+                    <Text style={styles.houseValue}>{task.houseNumber}</Text>
                   </View>
                 ) : null}
               </View>
@@ -460,7 +486,7 @@ const TaskDetailScreen: React.FC = () => {
               {!terminal && instructionPhones.length > 0 ? (
                 <View style={styles.contactRow}>
                   {instructionPhones.map((phone) => (
-                    <Button key={phone} title={t('detail.callNumber', { number: phone })} icon="phone" variant="dark" size="small" onPress={() => openDialer(phone).catch(() => {})} style={styles.flex} />
+                    <Button key={phone} title={t('detail.callNumber', { number: phone })} icon="phone" variant="dark" size="small" onPress={() => openDialer(phone).catch(() => {})} style={styles.grow} />
                   ))}
                 </View>
               ) : null}
@@ -514,7 +540,7 @@ const TaskDetailScreen: React.FC = () => {
                 <MaterialCommunityIcons name="cash-multiple" size={28} color={colors.warning} />
                 <View style={styles.flex}>
                   <Text style={styles.codLabel}>{t('detail.collectCash')}</Text>
-                  <Text style={styles.codAmount}>{formatCurrency(task.codAmount)}</Text>
+                  <Text style={styles.codAmount} numberOfLines={1} adjustsFontSizeToFit>{formatCurrency(task.codAmount)}</Text>
                   <Text style={styles.codMeta}>
                     {task.type === 'atta_delivery' ? t('detail.attaCharges') : tEnum(language, 'detail.paymentMethod', task.paymentMethod || 'cash_on_delivery')}
                   </Text>
@@ -551,8 +577,8 @@ const TaskDetailScreen: React.FC = () => {
                 <>
                   <InfoRow icon="account-outline" label={t('detail.customer')} value={`${task.customerName || t('detail.customer')}\n${task.customerPhone}`} />
                   <View style={styles.contactRow}>
-                    <Button title={t('detail.call')} icon="phone" variant="dark" onPress={handleCall} style={styles.flex} />
-                    <Button title={t('detail.whatsapp')} icon="whatsapp" variant="success" onPress={handleWhatsApp} style={styles.flex} />
+                    <Button title={t('detail.call')} icon="phone" variant="dark" onPress={handleCall} style={styles.grow} />
+                    <Button title={t('detail.whatsapp')} icon="whatsapp" variant="success" onPress={handleWhatsApp} style={styles.grow} />
                   </View>
                 </>
               ) : (
@@ -606,7 +632,7 @@ const TaskDetailScreen: React.FC = () => {
       {!terminal ? (
         <BottomActionBar>
           {primary === 'pickup' ? (
-            <Button title={pickupLabel} icon="package-variant-closed-check" size="large" fullWidth onPress={handlePickup} loading={busy} testID="action-pickup" />
+            <Button title={pickupLabel} icon={locked ? 'lock-outline' : 'package-variant-closed-check'} variant={locked ? 'outline' : 'primary'} size="large" fullWidth onPress={() => void handlePickup()} loading={busy} testID="action-pickup" />
           ) : null}
           {canNotifyArrival && !task.arrivedAt ? (
             <Button title={isNotifying ? t('arrival.sending') : t('arrival.button')} icon="bell-ring-outline" variant="outline" fullWidth onPress={handleArrived} loading={isNotifying} />
@@ -701,7 +727,7 @@ const DeliverSheet: React.FC<{
         <>
           <View style={styles.sheetCash}>
             <Text style={styles.sheetCashLabel}>{atta ? t('detail.attaCharges') : t('action.deliverCashLabel')}</Text>
-            <Text style={styles.sheetCashAmount}>{formatCurrency(task.codAmount)}</Text>
+            <Text style={styles.sheetCashAmount} numberOfLines={1} adjustsFontSizeToFit>{formatCurrency(task.codAmount)}</Text>
             {task.cashTo === 'ocp' && task.ocpName ? <Text style={styles.codOcp}>{t('detail.ocpCash', { name: task.ocpName })}</Text> : null}
           </View>
           <TouchableOpacity style={[styles.checkRow, cashConfirmed && styles.checkRowOn]} onPress={() => setCashConfirmed((v) => !v)} accessibilityRole="checkbox" accessibilityState={{ checked: cashConfirmed }} testID="deliver-cash-check">
@@ -739,16 +765,18 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
   block: { marginBottom: spacing.lg },
   flex: { flex: 1 },
+  grow: { flexGrow: 1 },
   noMap: { height: 110, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.gray100, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
   noMapText: { marginTop: spacing.xs, fontSize: typography.size.sm, color: colors.textMuted },
   adjustRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
   addressBox: { padding: spacing.lg },
-  addressRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  addressRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: spacing.md },
+  addressMain: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 170 },
   addressText: { fontSize: typography.size.lg, fontWeight: typography.weight.semibold, color: colors.text, lineHeight: typography.size.lg * 1.35 },
   addressMeta: { fontSize: typography.size.sm, color: colors.textSecondary, marginTop: 4 },
-  houseBlock: { marginLeft: spacing.md, minWidth: 72, maxWidth: 120, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.md, backgroundColor: colors.gray900, alignItems: 'center' },
-  houseLabel: { fontSize: 10, color: colors.gray400, textTransform: 'uppercase', letterSpacing: 0.8 },
-  houseValue: { fontSize: typography.size.xxl, fontWeight: typography.weight.heavy, color: colors.white },
+  houseBlock: { minWidth: 72, maxWidth: '100%', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.md, backgroundColor: colors.gray900, alignItems: 'center' },
+  houseLabel: { fontSize: typography.size.xs, color: colors.gray300 },
+  houseValue: { textAlign: 'center', fontSize: typography.size.xl, fontWeight: typography.weight.heavy, color: colors.white },
   pinRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md },
   pinText: { flex: 1, fontSize: typography.size.sm, color: colors.success, fontWeight: typography.weight.semibold },
   pinLink: { fontSize: typography.size.sm, color: colors.primaryDark, fontWeight: typography.weight.bold, textDecorationLine: 'underline' },
@@ -765,8 +793,8 @@ const styles = StyleSheet.create({
   itemNote: { fontSize: typography.size.sm, color: colors.warning, marginTop: 2, fontStyle: 'italic' },
   itemPrice: { fontSize: typography.size.md, fontWeight: typography.weight.semibold, color: colors.text },
   totals: { marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: 4 },
-  totalRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  totalLabel: { fontSize: typography.size.sm, color: colors.textSecondary },
+  totalRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
+  totalLabel: { flexShrink: 1, fontSize: typography.size.sm, color: colors.textSecondary },
   totalValue: { fontSize: typography.size.sm, color: colors.text },
   totalBold: { fontSize: typography.size.lg, fontWeight: typography.weight.bold, color: colors.text, marginTop: 4 },
   totalBoldValue: { fontSize: typography.size.lg, fontWeight: typography.weight.bold, color: colors.text, marginTop: 4 },
@@ -778,10 +806,10 @@ const styles = StyleSheet.create({
   restaurantRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
   restaurantName: { fontSize: typography.size.md, fontWeight: typography.weight.bold, color: colors.primaryDark },
   arrivedRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
-  arrivedText: { fontSize: typography.size.sm, color: colors.success, fontWeight: typography.weight.semibold },
+  arrivedText: { flex: 1, fontSize: typography.size.sm, color: colors.success, fontWeight: typography.weight.semibold },
   proofImage: { width: '100%', height: 200, borderRadius: radius.md, marginBottom: spacing.sm, backgroundColor: colors.gray100 },
   proofRow: { marginTop: spacing.lg },
-  contactRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  contactRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
   hiddenHint: { fontSize: typography.size.sm, color: colors.textSecondary, marginBottom: spacing.md, lineHeight: typography.size.sm * 1.5 },
   sheetCash: { alignItems: 'center', paddingVertical: spacing.lg, backgroundColor: colors.gray900, borderRadius: radius.lg, marginBottom: spacing.md },
   sheetCashLabel: { fontSize: typography.size.xs, color: colors.gray400, textTransform: 'uppercase', letterSpacing: 0.8 },

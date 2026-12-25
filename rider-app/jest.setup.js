@@ -39,6 +39,8 @@ jest.mock('expo-task-manager', () => ({
 
 jest.mock('expo-location', () => ({
   Accuracy: { BestForNavigation: 6, High: 4 },
+  hasServicesEnabledAsync: jest.fn(async () => true),
+  enableNetworkProviderAsync: jest.fn(async () => undefined),
   getForegroundPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
   getBackgroundPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
   requestForegroundPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
@@ -97,6 +99,7 @@ jest.mock('socket.io-client', () => ({
     on: jest.fn(),
     off: jest.fn(),
     emit: jest.fn(),
+    connect: jest.fn(),
     disconnect: jest.fn(),
     removeAllListeners: jest.fn(),
     connected: false,

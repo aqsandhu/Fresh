@@ -3,7 +3,11 @@ import { API_BASE_URL } from '../utils/constants';
 import { useAuthStore } from '../store/authStore';
 import { useTaskStore } from '../store/taskStore';
 import { notificationService } from './notification.service';
+import { refreshAccessToken } from '../lib/tokenRefresh';
 import { t } from '../i18n';
+
+// Lazy: dutyStore imports this file.
+const duty = () => (require('../store/dutyStore') as typeof import('../store/dutyStore')).useDutyStore.getState();
 
 /** Order whose chat screen is currently open — suppress its chat toasts. */
 let activeChatOrderId: string | null = null;
@@ -17,7 +21,8 @@ export const setActiveChatOrder = (orderId: string | null) => {
  */
 class SocketService {
   private socket: Socket | null = null;
-  private connectedToken: string | null = null;
+  private reviving: ReturnType<typeof setTimeout> | null = null;
+  private refusals = 0;
   /** Orders being followed (chat) — re-joined after every reconnect. */
   private orderRooms = new Set<string>();
   private static instance: SocketService;
@@ -28,19 +33,20 @@ class SocketService {
   }
 
   connect() {
-    const token = useAuthStore.getState().token;
-    if (!token) return;
+    if (!useAuthStore.getState().token) return;
 
-    // Already connected as this user — nothing to do. A socket for a
-    // DIFFERENT token (previous rider / refreshed token) is torn down first.
+    // Sign-out tears the socket down, so an existing one is this rider's. It
+    // may have stopped trying (see `revive`): start it again.
     if (this.socket) {
-      if (this.connectedToken === token && (this.socket.connected || this.socket.active)) return;
-      this.disconnect();
+      if (!this.socket.connected && !this.socket.active) this.socket.connect();
+      return;
     }
 
     const baseUrl = API_BASE_URL.replace(/\/api\/?$/, '');
-    this.socket = io(baseUrl, {
-      auth: { token },
+    const socket = io(baseUrl, {
+      // Asked again for every attempt: always the newest token, never the one
+      // from 15 minutes ago.
+      auth: (cb: (data: object) => void) => cb({ token: useAuthStore.getState().token }),
       transports: ['websocket'],
       reconnection: true,
       reconnectionAttempts: Infinity,
@@ -48,28 +54,28 @@ class SocketService {
       reconnectionDelayMax: 15000,
       randomizationFactor: 0.5,
     });
-    this.connectedToken = token;
+    this.socket = socket;
 
-    const refreshAuth = () => {
-      const latest = useAuthStore.getState().token;
-      if (latest && this.socket && latest !== this.connectedToken) {
-        this.socket.auth = { token: latest };
-        this.connectedToken = latest;
-      }
-    };
-    this.socket.io.on('reconnect_attempt', refreshAuth);
-    this.socket.on('connect_error', (err) => {
+    socket.on('connect_error', (err) => {
       console.warn('[Socket] connect_error:', err.message);
-      refreshAuth();
+      // Still `active` = no signal, socket.io tries again itself. Not active =
+      // the server refused the token; socket.io gives up for good after that.
+      if (!socket.active) this.revive(true);
     });
-    this.socket.on('connect', () => {
+    socket.on('connect', () => {
       console.log('[Socket] connected');
+      this.refusals = 0;
       // Rooms live on the server per connection — join them again after a reconnect.
-      this.orderRooms.forEach((orderId) => this.socket?.emit('order:subscribe', orderId));
+      this.orderRooms.forEach((orderId) => socket.emit('order:subscribe', orderId));
       // Re-sync in case we missed events while disconnected.
       useTaskStore.getState().fetchActiveTasks().catch(() => {});
+      duty().followServer().catch(() => {});
     });
-    this.socket.on('disconnect', (reason) => console.log('[Socket] disconnected:', reason));
+    socket.on('disconnect', (reason) => {
+      console.log('[Socket] disconnected:', reason);
+      // The server hung up (sign-in expired, server restarted): same story.
+      if (reason === 'io server disconnect') this.revive(false);
+    });
 
     // ── Rider events ──────────────────────────────────────────────────────
     this.socket.on('rider:new_assignment', (data: { orderId?: string; orderNumber?: string; taskId?: string }) => {
@@ -110,11 +116,7 @@ class SocketService {
     // Admin flipped the duty switch from the panel.
     this.socket.on('rider:status_changed', (data: { status?: string }) => {
       if (data?.status === 'offline' || data?.status === 'on_leave') {
-        const { useDutyStore } = require('../store/dutyStore') as typeof import('../store/dutyStore');
-        if (useDutyStore.getState().isOnDuty) {
-          useDutyStore.getState().teardown().catch(() => {});
-          notificationService.notifyInfo(t('duty.off'), t('duty.adminOff')).catch(() => {});
-        }
+        duty().endedByOffice().catch(() => {});
       }
     });
 
@@ -143,11 +145,33 @@ class SocketService {
     );
   }
 
+  /** Connect again after a refusal, with a fresh token; later and later when it keeps failing. */
+  private revive(needsNewToken: boolean) {
+    if (this.reviving) return;
+    const wait = Math.min(1000 * 2 ** this.refusals, 60_000);
+    this.refusals += 1;
+    this.reviving = setTimeout(() => {
+      void (async () => {
+        // Null = no signal just now, or signed out (then there is no socket left).
+        if (needsNewToken) await refreshAccessToken().catch(() => null);
+        this.reviving = null;
+        this.connect();
+      })();
+    }, wait);
+  }
+
+  /** The app got a new access token: use it at once if the connection is down. */
+  tokenRefreshed() {
+    if (this.socket) this.connect();
+  }
+
   disconnect() {
+    if (this.reviving) clearTimeout(this.reviving);
+    this.reviving = null;
+    this.refusals = 0;
     this.socket?.removeAllListeners();
     this.socket?.disconnect();
     this.socket = null;
-    this.connectedToken = null;
   }
 
   getSocket(): Socket | null {
@@ -179,8 +203,11 @@ class SocketService {
   }
 
   // ── Location ──────────────────────────────────────────────────────────────
-  emitLocation(riderId: string, latitude: number, longitude: number, accuracy?: number) {
-    this.socket?.emit('rider:location', { riderId, latitude, longitude, accuracy: accuracy ?? null });
+  /** False = not connected, nothing sent (a position kept for later would be an old one). */
+  emitLocation(riderId: string, latitude: number, longitude: number, accuracy?: number): boolean {
+    if (!this.socket?.connected) return false;
+    this.socket.emit('rider:location', { riderId, latitude, longitude, accuracy: accuracy ?? null });
+    return true;
   }
 
   // ── Generic ───────────────────────────────────────────────────────────────

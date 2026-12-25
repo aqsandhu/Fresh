@@ -53,9 +53,10 @@ type Waiter = (result: SubmitResult) => void;
 const waitAfter = (failures: number): number => Math.min(FIRST_WAIT_MS * 2 ** Math.max(0, failures - 1), LONGEST_WAIT_MS);
 const bySeq = (a: QueuedAction, b: QueuedAction): number => a.seq - b.seq;
 const isProof = (e: QueuedAction): boolean => e.payload.action === 'proof';
+const DUTY_LANE = 'duty';
 /** Entries of one lane go out one after another, in order. */
 const laneOf = (e: QueuedAction): string =>
-  e.type === 'update_status' ? 'duty' : `${String(e.payload.taskId ?? e.id)}${isProof(e) ? ':photo' : ''}`;
+  e.type === 'update_status' ? DUTY_LANE : `${String(e.payload.taskId ?? e.id)}${isProof(e) ? ':photo' : ''}`;
 
 const toEntry = (raw: unknown): QueuedAction | null => {
   const e = raw as Partial<QueuedAction> | null;
@@ -275,16 +276,21 @@ export class OfflineQueue {
   /** Save for later without sending now (duty status). Only the newest duty change counts. */
   async addAction(type: QueuedActionType, payload: QueuedAction['payload']): Promise<string> {
     await this.load();
-    if (type === 'update_status') {
-      for (const old of [...this.entries.values()]) {
-        if (old.type === 'update_status' && old.riderId === this.owner) await this.remove(old);
-      }
-    }
+    if (type === 'update_status') await this.dropDutyChanges();
     const entry = this.create(type, payload);
     this.entries.set(entry.id, entry);
     await this.save(entry);
     this.changed();
     return entry.id;
+  }
+
+  /** A newer duty choice is made: older ones must not reach the server after it. */
+  async dropDutyChanges(): Promise<void> {
+    await this.load();
+    for (const old of [...this.entries.values()]) {
+      if (old.type === 'update_status' && this.mine(old)) await this.remove(old);
+    }
+    await this.lanes.get(DUTY_LANE); // one that is on its way right now arrives first
   }
 
   /**

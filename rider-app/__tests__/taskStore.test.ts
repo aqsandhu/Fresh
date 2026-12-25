@@ -24,7 +24,7 @@ jest.mock('../src/services/api', () => ({
 }));
 jest.mock('../src/store/authStore', () => ({ useAuthStore: { getState: () => ({ rider: { id: 'r1' } }) } }));
 const mockDuty = { isOnDuty: false, isSwitching: false };
-jest.mock('../src/store/dutyStore', () => ({ useDutyStore: { getState: () => mockDuty } }));
+jest.mock('../src/store/dutyStore', () => ({ useDutyStore: { getState: () => mockDuty }, dutyLoaded: async () => undefined }));
 const mockPhotos = { keepPhoto: jest.fn(), findPhoto: jest.fn(), forgetPhoto: jest.fn() };
 jest.mock('../src/services/proofFiles', () => ({
   keepPhoto: (...a: unknown[]) => mockPhotos.keepPhoto(...a),
@@ -262,12 +262,12 @@ describe('sending what was saved', () => {
   it('duty status: only while it is still what the rider wants', async () => {
     mockDuty.isOnDuty = true;
     await processQueuedAction(entry('update_status', { status: 'available' }));
-    expect(mockAuth.updateDutyStatus).toHaveBeenLastCalledWith(true);
+    expect(mockAuth.updateDutyStatus).toHaveBeenLastCalledWith(true, undefined);
     await processQueuedAction(entry('update_status', { status: 'offline' })); // back on duty since
     expect(mockAuth.updateDutyStatus).toHaveBeenCalledTimes(1);
     mockDuty.isOnDuty = false;
-    await processQueuedAction(entry('update_status', {}));
-    expect(mockAuth.updateDutyStatus).toHaveBeenLastCalledWith(false);
+    await processQueuedAction(entry('update_status', { status: 'offline', reason: 'location_off' }));
+    expect(mockAuth.updateDutyStatus).toHaveBeenLastCalledWith(false, 'location_off');
     mockDuty.isSwitching = true;
     await expect(processQueuedAction(entry('update_status', {}))).rejects.toThrow('Duty is being switched');
   });

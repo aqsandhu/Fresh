@@ -13,6 +13,8 @@ interface MapPreviewProps {
   riderPoint?: GeoPoint | null;
   title?: string;
   onNavigate?: () => void;
+  /** The way there is locked: the button says so (its press explains why). */
+  navigateLocked?: boolean;
   height?: number;
   draggable?: boolean;
   onMarkerDragEnd?: (point: GeoPoint) => void;
@@ -23,6 +25,7 @@ const MapPreview: React.FC<MapPreviewProps> = ({
   riderPoint,
   title,
   onNavigate,
+  navigateLocked = false,
   height = 220,
   draggable = false,
   onMarkerDragEnd,
@@ -80,13 +83,13 @@ const MapPreview: React.FC<MapPreviewProps> = ({
       {draggable ? (
         <View style={styles.hint} pointerEvents="none">
           <MaterialCommunityIcons name="gesture-tap-hold" size={14} color={colors.white} />
-          <Text style={styles.hintText}>Hold & drag the pin to adjust</Text>
+          <Text style={styles.hintText}>{t('detail.dragPin')}</Text>
         </View>
       ) : null}
 
       {onNavigate ? (
         <TouchableOpacity style={styles.navigateButton} onPress={onNavigate} activeOpacity={0.85} accessibilityRole="button">
-          <MaterialCommunityIcons name="navigation-variant" size={20} color={colors.white} />
+          <MaterialCommunityIcons name={navigateLocked ? 'lock-outline' : 'navigation-variant'} size={20} color={colors.white} />
           <Text style={styles.navigateText}>{t('home.navigate')}</Text>
         </TouchableOpacity>
       ) : null}
@@ -116,6 +119,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: spacing.sm,
     left: spacing.sm,
+    maxWidth: '94%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -124,7 +128,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: radius.sm,
   },
-  hintText: { color: colors.white, fontSize: typography.size.xs },
+  hintText: { flexShrink: 1, color: colors.white, fontSize: typography.size.xs },
   navigateButton: {
     position: 'absolute',
     bottom: spacing.md,

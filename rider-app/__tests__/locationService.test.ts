@@ -2,12 +2,14 @@
 // policy), fixes that are too inaccurate are never sent, the background task
 // sends only its best fix, and "pin this house" waits for an accurate lock.
 const mockLoc = {
+  hasServicesEnabledAsync: jest.fn(),
+  enableNetworkProviderAsync: jest.fn(),
   getForegroundPermissionsAsync: jest.fn(),
   getBackgroundPermissionsAsync: jest.fn(),
   requestForegroundPermissionsAsync: jest.fn(),
   requestBackgroundPermissionsAsync: jest.fn(),
   hasStartedLocationUpdatesAsync: jest.fn(),
-  startLocationUpdatesAsync: jest.fn(async () => undefined),
+  startLocationUpdatesAsync: jest.fn(async (..._args: unknown[]) => undefined),
   stopLocationUpdatesAsync: jest.fn(async () => undefined),
   watchPositionAsync: jest.fn(),
   getLastKnownPositionAsync: jest.fn(),
@@ -21,10 +23,10 @@ jest.mock('expo-task-manager', () => ({ __esModule: true, defineTask: jest.fn(),
 const mockAuth = { updateLocation: jest.fn(async () => undefined) };
 jest.mock('../src/services/auth.service', () => ({ __esModule: true, get default() { return mockAuth; } }));
 
-import { Alert } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as loc from '../src/services/location.service';
-import { MAX_ACCURACY_FOR_TRACKING } from '../src/utils/constants';
+import { HEARTBEAT_MS, MAX_ACCURACY_FOR_TRACKING } from '../src/utils/constants';
 
 const taskManager = jest.requireMock('expo-task-manager') as { defineTask: jest.Mock; isTaskDefined: jest.Mock };
 const backgroundTask = taskManager.defineTask.mock.calls[0][1] as (a: { data?: unknown; error?: unknown }) => Promise<void>;
@@ -34,58 +36,118 @@ const granted = { status: 'granted' };
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  loc.forgetSent();
   mockLoc.getForegroundPermissionsAsync.mockResolvedValue(granted);
   mockLoc.getBackgroundPermissionsAsync.mockResolvedValue(granted);
   await AsyncStorage.clear();
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
-describe('permissions', () => {
-  it('already allowed: no disclosure, foreground + background asked', async () => {
+describe('what live tracking needs', () => {
+  const read = (gps: boolean, fg: object, bg: string) => {
+    mockLoc.hasServicesEnabledAsync.mockResolvedValue(gps);
+    mockLoc.getForegroundPermissionsAsync.mockResolvedValue(fg);
+    mockLoc.getBackgroundPermissionsAsync.mockResolvedValue({ status: bg });
+    return loc.readLocationReadiness();
+  };
+  it.each([
+    ['all on', true, { status: 'granted', android: { accuracy: 'fine' } }, 'granted', []],
+    ['location switched off', false, { status: 'granted', android: { accuracy: 'fine' } }, 'granted', ['gps']],
+    ['only while using the app', true, { status: 'granted', android: { accuracy: 'fine' } }, 'denied', ['always']],
+    ['approximate only', true, { status: 'granted', android: { accuracy: 'coarse' } }, 'granted', ['precise']],
+    ['nothing allowed', false, { status: 'denied', android: { accuracy: 'none' } }, 'denied', ['gps', 'always', 'precise']],
+    ['iPhone (it does not tell about precise)', true, { status: 'granted', ios: { scope: 'always' } }, 'granted', []],
+  ])('%s', async (_n, gps, fg, bg, missing) => {
+    expect(await read(gps, fg, bg)).toMatchObject({ missing, ready: missing.length === 0, allowed: fg.status === 'granted' });
+  });
+  it('the phone gives no answer: unknown, not "off"', async () => {
+    mockLoc.hasServicesEnabledAsync.mockRejectedValue(new Error('x'));
+    expect(await loc.readLocationReadiness()).toBeNull();
+  });
+});
+
+describe('one step per press', () => {
+  const agree = () => jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => { void buttons?.[1].onPress?.(); });
+  let settings: jest.SpyInstance;
+  let page: jest.SpyInstance;
+  beforeEach(() => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    settings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
+    page = jest.spyOn(Linking, 'sendIntent').mockResolvedValue(undefined);
     mockLoc.requestForegroundPermissionsAsync.mockResolvedValue(granted);
     mockLoc.requestBackgroundPermissionsAsync.mockResolvedValue(granted);
-    const alert = jest.spyOn(Alert, 'alert');
-    expect(await loc.requestLocationPermissions()).toBe('granted');
-    expect(alert).not.toHaveBeenCalled();
+    mockLoc.enableNetworkProviderAsync.mockResolvedValue(undefined);
   });
+  afterEach(() => jest.restoreAllMocks());
 
-  it('first time: our disclosure first; declining it means no system prompt at all', async () => {
+  it('our notice comes first, in the words Google asks for; "Decline" means no system prompt at all', async () => {
     mockLoc.getForegroundPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
-    jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => buttons?.[0].onPress?.());
-    expect(await loc.requestLocationPermissions()).toBe('denied');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => buttons?.[0].onPress?.());
+    await loc.takeLocationStep('always', false);
+    expect(alert.mock.calls[0][1]).toMatch(/^Fresh Bazar Rider collects location data to enable live order tracking and assignment of nearby orders even when the app is closed or not in use\./);
     expect(mockLoc.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(settings).not.toHaveBeenCalled();
+    expect(await loc.requestForegroundLocation()).toBe(false);
   });
 
-  it('accepting the disclosure is remembered; background refused = foreground only', async () => {
+  it('nothing allowed yet: only the first prompt; "all the time" is a step of its own', async () => {
+    const alert = agree();
     mockLoc.getForegroundPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => { void buttons?.[1].onPress?.(); });
-    mockLoc.requestForegroundPermissionsAsync.mockResolvedValue(granted);
-    mockLoc.requestBackgroundPermissionsAsync.mockResolvedValue({ status: 'denied' });
-    expect(await loc.requestLocationPermissions()).toBe('foreground_only');
-    alert.mockClear();
-    expect(await loc.showLocationDisclosure()).toBe(true);
-    expect(alert).not.toHaveBeenCalled();
+    await loc.takeLocationStep('always', false);
+    expect(mockLoc.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(mockLoc.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    mockLoc.getForegroundPermissionsAsync.mockResolvedValue(granted);
+    mockLoc.getBackgroundPermissionsAsync.mockResolvedValue({ status: 'denied' });
+    await loc.takeLocationStep('always', false);
+    expect(mockLoc.requestBackgroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledTimes(1); // agreed once
   });
 
-  it('system prompt refused = denied', async () => {
-    mockLoc.requestForegroundPermissionsAsync.mockResolvedValue({ status: 'denied' });
-    expect(await loc.requestLocationPermissions()).toBe('denied');
+  it('approximate only: the phone asks for precise', async () => {
+    agree();
+    await loc.takeLocationStep('precise', false);
+    expect(mockLoc.requestForegroundPermissionsAsync).toHaveBeenCalled();
   });
 
-  it('a permission check that throws counts as "no"', async () => {
-    mockLoc.getBackgroundPermissionsAsync.mockRejectedValue(new Error('x'));
-    expect(await loc.hasBackgroundPermission()).toBe(false);
+  it('asked before, or the phone will not ask again: the settings page', async () => {
+    agree();
+    await loc.takeLocationStep('precise', true);
+    mockLoc.getForegroundPermissionsAsync.mockResolvedValue({ status: 'denied', canAskAgain: false });
+    await loc.takeLocationStep('always', false);
+    mockLoc.getForegroundPermissionsAsync.mockResolvedValue(granted);
+    mockLoc.getBackgroundPermissionsAsync.mockResolvedValue({ status: 'denied', canAskAgain: false });
+    await loc.takeLocationStep('always', false);
+    expect(settings).toHaveBeenCalledTimes(3);
+    expect(mockLoc.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(mockLoc.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('location switched off: the phone asks to turn it on; a "no" is respected, the next press opens the page', async () => {
+    mockLoc.enableNetworkProviderAsync.mockRejectedValueOnce(new Error('refused'));
+    await loc.takeLocationStep('gps', false);
+    expect(page).not.toHaveBeenCalled();
+    await loc.takeLocationStep('gps', true);
+    expect(page).toHaveBeenCalledWith('android.settings.LOCATION_SOURCE_SETTINGS');
+  });
+
+  it('pinning a door asks for "while using the app" only', async () => {
+    agree();
+    mockLoc.getForegroundPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
+    expect(await loc.requestForegroundLocation()).toBe(true);
+    expect(mockLoc.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
   });
 });
 
 describe('background', () => {
-  it('starts only with permission and a defined task, never twice', async () => {
+  it('starts only with permission and a defined task; keeps the one that runs', async () => {
     mockLoc.hasStartedLocationUpdatesAsync.mockResolvedValue(false);
     expect(await loc.startBackgroundTracking()).toBe(true);
     expect(mockLoc.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+    expect(mockLoc.startLocationUpdatesAsync.mock.calls[0]).toEqual([expect.any(String), expect.objectContaining({ distanceInterval: 0 })]);
+    // Android refuses a new start while the app is not on screen; a running one goes on.
+    mockLoc.startLocationUpdatesAsync.mockRejectedValueOnce(new Error('not in foreground'));
     mockLoc.hasStartedLocationUpdatesAsync.mockResolvedValue(true);
     expect(await loc.startBackgroundTracking()).toBe(true);
-    expect(mockLoc.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
     taskManager.isTaskDefined.mockReturnValueOnce(false);
     expect(await loc.startBackgroundTracking()).toBe(false);
     mockLoc.getBackgroundPermissionsAsync.mockResolvedValue({ status: 'denied' });
@@ -98,6 +160,17 @@ describe('background', () => {
     expect(mockLoc.stopLocationUpdatesAsync).toHaveBeenCalled();
     mockLoc.hasStartedLocationUpdatesAsync.mockRejectedValue(new Error('x'));
     expect(await loc.isBackgroundTrackingRunning()).toBe(false);
+  });
+
+  it('standing still it sends only a sign of life every two minutes', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    await backgroundTask({ data: { locations: [position(10)] } });
+    await backgroundTask({ data: { locations: [position(10)] } });
+    expect(mockAuth.updateLocation).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(1_000_000 + HEARTBEAT_MS);
+    await backgroundTask({ data: { locations: [position(10)] } });
+    expect(mockAuth.updateLocation).toHaveBeenCalledTimes(2);
+    now.mockRestore();
   });
 
   it('the background task sends its MOST accurate fix, and nothing when all are too rough', async () => {
@@ -114,17 +187,15 @@ describe('background', () => {
 });
 
 describe('foreground', () => {
-  it('passes every fix to the screen but only accurate ones to be sent', async () => {
+  it('passes on every fix; a too rough one is not worth sending', async () => {
     let cb: ((l: ReturnType<typeof position>) => void) | undefined;
     const remove = jest.fn();
     mockLoc.watchPositionAsync.mockImplementation(async (_o: unknown, f: typeof cb) => { cb = f; return { remove }; });
     const onFix = jest.fn();
-    const onRaw = jest.fn();
-    expect(await loc.startForegroundWatch(onFix, onRaw)).toBe(true);
+    expect(await loc.startForegroundWatch(onFix)).toBe(true);
     cb!(position(10));
     cb!(position(MAX_ACCURACY_FOR_TRACKING + 50));
-    expect(onRaw).toHaveBeenCalledTimes(2);
-    expect(onFix).toHaveBeenCalledTimes(1);
+    expect(onFix.mock.calls.map(([fix]) => loc.worthSending(fix))).toEqual([true, false]);
     loc.stopForegroundWatch();
     expect(remove).toHaveBeenCalled();
   });

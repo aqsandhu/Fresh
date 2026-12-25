@@ -156,5 +156,8 @@ offlineQueue.configure({
 
 registerSessionHandlers({
   onClear: () => useAuthStore.getState().endSession(null),
-  onTokenUpdate: (token) => useAuthStore.setState({ token, isAuthenticated: true }),
+  onTokenUpdate: (token) => {
+    useAuthStore.setState({ token, isAuthenticated: true });
+    socketService.tokenRefreshed();
+  },
 });

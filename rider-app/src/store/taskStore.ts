@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Task, DailyStats, RiderStatsData, QueuedAction, TaskActionName, TaskActionPayload, taskReference } from '../types';
+import { Task, DailyStats, RiderStatsData, OffDutyReason, QueuedAction, TaskActionName, TaskActionPayload, taskReference } from '../types';
 import { taskService } from '../services/task.service';
 import { offlineQueue } from '../utils/offlineQueue';
 import { refusal, readSendFailure } from '../utils/sendOutcome';
@@ -297,17 +297,18 @@ const currentRiderId = (): string | null => {
 };
 
 /** A duty switch that waited: only sent while it is still what the rider wants. */
-const sendDutyStatus = async (status: string): Promise<void> => {
-  const { useDutyStore } = require('./dutyStore') as typeof import('./dutyStore');
+const sendDutyStatus = async (status: string, reason?: OffDutyReason): Promise<void> => {
+  const { useDutyStore, dutyLoaded } = require('./dutyStore') as typeof import('./dutyStore');
+  await dutyLoaded();
   const duty = useDutyStore.getState();
   if (duty.isSwitching) throw new Error('Duty is being switched right now');
   if (duty.isOnDuty !== (status === 'available')) return; // changed since — that newer choice was sent itself
-  await authService.updateDutyStatus(status === 'available');
+  await authService.updateDutyStatus(status === 'available', reason);
 };
 
 /** Send one entry saved on the phone to the server (used by offlineQueue only). */
 export const processQueuedAction = async (entry: QueuedAction): Promise<unknown> => {
-  if (entry.type === 'update_status') return sendDutyStatus(String(entry.payload.status || 'offline'));
+  if (entry.type === 'update_status') return sendDutyStatus(String(entry.payload.status || 'offline'), entry.payload.reason as OffDutyReason | undefined);
   const { action, taskId, notes, reason, proofUri } = entry.payload;
   if (entry.type !== 'task_action' || !taskId) throw refusal('This saved entry cannot be read');
 

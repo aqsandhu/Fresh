@@ -48,18 +48,20 @@ export const APP_VERSION: string =
   (Constants.expoConfig as any)?.version || (Constants as any).manifest?.version || '1.0.0';
 
 // ── GPS thresholds (meters) ─────────────────────────────────────────────────
-/** Reject duty-tracking fixes worse than this. */
-export const MAX_ACCURACY_FOR_TRACKING = 20;
+/** Ignore tracking fixes worse than this. The accuracy goes along with each one. */
+export const MAX_ACCURACY_FOR_TRACKING = 100;
 /** Reject address pins worse than this (a pin is reused for every future order). */
 export const MAX_ACCURACY_FOR_PIN = 8;
 /** Max time to wait for a pin-quality GPS fix. */
 export const GPS_LOCK_TIMEOUT_MS = 60_000;
-/** Foreground watcher cadence. */
-export const FOREGROUND_TRACK_INTERVAL_MS = 10_000;
-export const FOREGROUND_TRACK_DISTANCE_M = 10;
-/** Background task cadence. */
-export const BACKGROUND_TRACK_INTERVAL_MS = 10_000;
-export const BACKGROUND_TRACK_DISTANCE_M = 5;
+/** How often the phone hands over a position (also while standing still). */
+export const TRACK_INTERVAL_MS = 10_000;
+/** A position is sent when the rider moved this far… */
+export const SEND_AFTER_DISTANCE_M = 10;
+/** …or when this long has passed, so a waiting rider never looks lost. */
+export const HEARTBEAT_MS = 2 * 60_000;
+/** While on duty: is location still switched on and fully allowed? */
+export const LOCATION_CHECK_MS = 15_000;
 
 // ── Storage keys ───────────────────────────────────────────────────────────
 export const STORAGE_KEYS = {
@@ -70,8 +72,8 @@ export const STORAGE_KEYS = {
   OFFLINE_QUEUE: '@offline_queue',
   /** Prefix: one key per entry saved on the phone until the server has it. */
   UNSENT_ENTRY: '@rider_unsent:',
-  LOCATION_DISCLOSURE: 'fb_rider_location_disclosure_v1',
-  BG_LOCATION_BANNER_DISMISSED: 'fb_rider_bg_location_banner_dismissed',
+  /** v2: the wording changed, so it is shown once more. */
+  LOCATION_DISCLOSURE: 'fb_rider_location_disclosure_v2',
 } as const;
 
 // ── Android notification channels ──────────────────────────────────────────
