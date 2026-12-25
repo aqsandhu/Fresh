@@ -426,6 +426,43 @@ suite('real database — rider cash hand-in', () => {
     expect((await receive(r, body)).status).toBe(200);
   });
 
+  it('the password cannot be guessed: five wrong ones lock the confirmation, for that admin only', async () => {
+    const r = await makeRider();
+    await delivered(r, 500, 0);
+    const sent = (await declare(r, 500)).data.id;
+    const guesser = await makeAdmin('Cash Guesser', cityId, null);
+    const body = { hand_in_id: sent, amount: 500, expected_owed: 500 };
+    const reject = (password: string) => api('POST', `/admin/riders/${r.id}/cash-hand-ins/${sent}/reject`, guesser.token, { password, reason: 'guessing' });
+    // ten at the same moment, on both routes: five are looked at, the fifth locks
+    const guesses = await Promise.all(Array.from({ length: 10 }, (_, n) => (n % 2 ? reject(`wrong-${n}`) : receive(r, { ...body, password: `wrong-${n}` }, guesser))));
+    expect(guesses.map((g) => g.status).sort()).toEqual([400, 400, 400, 400, 429, 429, 429, 429, 429, 429]);
+    // the right one is not looked at now, here or at the collection points
+    const locked = await receive(r, body, guesser);
+    expect(locked).toMatchObject({ status: 429, body: { message: expect.stringMatching(/^Too many wrong passwords\. Try again in \d+ minute/) } });
+    expect((await reject(PASS)).status).toBe(429);
+    const nowhere = '00000000-0000-4000-8000-000000000000';
+    expect((await api('POST', `/admin/ocp/settlements/${nowhere}/receive`, guesser.token, { password: PASS })).status).toBe(429);
+    expect((await api('POST', `/admin/ocp/shortages/${nowhere}/resolve`, guesser.token, { password: PASS, note: 'x' })).status).toBe(429);
+    expect(await owes(r)).toBe(500);
+    // the sign-in is not locked by it, and nobody else is held up
+    expect((await api('POST', '/admin/login', null, { phone: await one('select phone from users where id = $1', [guesser.id]), password: PASS })).status).toBe(200);
+    expect((await receive(r, body)).status).toBe(200);
+  });
+
+  it('a busy cashier: right passwords are never counted, and one slip is forgotten after the next right one', async () => {
+    const cashier = await makeAdmin('Cash Busy', cityId, null);
+    const riders = await Promise.all(Array.from({ length: 12 }, () => makeRider()));
+    for (const r of riders) await delivered(r, 300, 0);
+    const all = await Promise.all(riders.map((r) => receive(r, { amount: 300, expected_owed: 300 }, cashier)));
+    expect(all.map((a) => a.status)).toEqual(Array(12).fill(200));
+    const r = await makeRider();
+    for (let n = 0; n < 3; n++) {
+      await delivered(r, 100, 0);
+      for (let slip = 0; slip < 4; slip++) expect((await receive(r, { amount: 100, expected_owed: 100, password: 'slip' }, cashier)).status).toBe(400);
+      expect((await receive(r, { amount: 100, expected_owed: 100 }, cashier)).status).toBe(200);
+    }
+  });
+
   it('a rider with company cash or a waiting hand-in cannot be deleted', async () => {
     const r = await makeRider();
     await delivered(r, 90, 0);
