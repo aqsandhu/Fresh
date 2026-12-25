@@ -51,19 +51,20 @@ function cloneFormData(source: FormData): FormData {
 
 declare module 'axios' {
   interface AxiosRequestConfig {
-    /** Background check: a failure shows no pop-up (the caller says it its own way). */
-    quiet?: boolean;
+    /**
+     * true = no pop-up when NO answer came (the caller asks again and says it
+     * itself); a refusal is still shown. 'all' = background check, no pop-up at all.
+     */
+    quiet?: boolean | 'all';
   }
 }
 
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   _retried?: boolean;
   _formDataBackup?: FormData;
-  /** The caller follows up on a missing answer itself — no "server unreachable" toast. */
-  quiet?: boolean;
 };
 
-export type CallOptions = { quiet?: boolean; timeout?: number };
+export type CallOptions = { quiet?: boolean | 'all'; timeout?: number };
 
 // Create axios instance. In cookie mode the session rides in HttpOnly
 // cookies (withCredentials) instead of a JS-readable bearer token.
@@ -210,7 +211,7 @@ apiClient.interceptors.response.use(
       if (shouldForceLoginRedirect()) {
         redirectToLogin();
       }
-    } else if (original?.quiet) {
+    } else if (original?.quiet === 'all') {
       /* no pop-up */
     } else if (error.response?.status === 403) {
       // The server says WHY ("Only the super admin can add a city") — show it.

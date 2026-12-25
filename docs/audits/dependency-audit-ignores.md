@@ -40,3 +40,9 @@ and the admin panel's dev server moved to vite 6.4.6 (the critical
 | GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g | glob < 14.0.6 (build / migration tooling: `@expo/cli`, `node-pg-migrate`) | Fixed only in glob 14 (major). The patterns and `ignore` lists are written in our own scripts and tool configs — nothing a visitor sends reaches them. | Tooling upgrades |
 | GHSA-c859-jr93-m5j4 | minimatch < 11.0.8 (same tooling chains) | Fixed only in minimatch 11 (major). Concerns `minimatch.escape()` on untrusted text; the tools escape our own file names. | Tooling upgrades |
 | GHSA-7m2v-44vx-v55w, GHSA-x8j4-g9rr-8j87 | react-router 6.30 (admin panel) | Fixed only in react-router 7 (major). The open redirect needs `redirect()` with attacker text — the panel does not call `redirect()` at all, and its one post-login redirect goes through `safeAdminRedirect`. The slow-match issue needs a crafted address typed into the admin's own browser; it can only slow that tab. | Admin panel router upgrade to 7 |
+
+## Fixed 2026-12-25
+
+New moderate advisories turned the CI audit red: axios (GHSA-26pv-57r2-4g6r, fixed by ^1.22.0 in every
+workspace) and postcss-selector-parser under tailwindcss (GHSA-67xj-gfww-g738, override raised to ^6.1.6).
+Both inside the same major. Nothing was added to the ignore list.

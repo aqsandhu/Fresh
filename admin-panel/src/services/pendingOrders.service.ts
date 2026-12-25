@@ -11,7 +11,7 @@ async function pendingList(restaurant: boolean): Promise<PaginatedResponse<Order
   const res = await apiClient.get<ApiResponse<PaginatedResponse<Order>>>('/admin/orders', {
     params: { status: 'pending', limit: 50, restaurant: restaurant || undefined },
     timeout: TIMEOUT_MS,
-    quiet: true,
+    quiet: 'all',
   });
   return unwrap(res.data);
 }
@@ -37,6 +37,6 @@ export async function fetchPendingOrders(): Promise<PendingOrders> {
 
 /** Is the server there? For admins who may not see orders. */
 export async function pingServer(): Promise<PendingOrders> {
-  await apiClient.get('/admin/badge-counts', { timeout: TIMEOUT_MS, quiet: true });
+  await apiClient.get('/admin/badge-counts', { timeout: TIMEOUT_MS, quiet: 'all' });
   return { orders: [], total: 0 };
 }

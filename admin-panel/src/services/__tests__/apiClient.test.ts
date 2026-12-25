@@ -111,6 +111,21 @@ describe('answers', () => {
     await expect(api.get('/admin/x')).rejects.toBeTruthy();
     expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/reach/i), { id: 'server-unreachable' });
   });
+
+  it('an order typed in by the office is quiet only about a lost answer: a refusal is still shown; a background check shows neither', async () => {
+    replies.push({ network: true });
+    await expect(api.post('/admin/whatsapp-orders', { a: 1 }, { quiet: true })).rejects.toBeTruthy();
+    expect(toast.error).not.toHaveBeenCalled();
+    replies.push({ status: 400, data: { message: 'Only 2 kg left' } });
+    await expect(api.post('/admin/whatsapp-orders', { a: 2 }, { quiet: true })).rejects.toBeTruthy();
+    expect(toast.error).toHaveBeenCalledWith('Only 2 kg left');
+    toast.error.mockClear();
+    for (const reply of [{ network: true } as const, { status: 500, data: {} }]) {
+      replies.push(reply);
+      await expect(api.get('/admin/orders', undefined, { quiet: 'all' })).rejects.toBeTruthy();
+    }
+    expect(toast.error).not.toHaveBeenCalled();
+  });
 });
 
 describe('401 and the session', () => {
