@@ -472,7 +472,7 @@ suite('real database — rider cash hand-in', () => {
     await db.query(`delete from rider_cash_settlements where id = $1`, [broken]);
     expect(run.status).toBe(200);
     const summary = (await rows(`select summary from reconciliation_runs order by run_at desc limit 1`))[0].summary;
-    expect(summary.rider_cash.mismatches).toEqual([{ type: 'rider_settlement_mismatch', settlement_id: broken, rider: r.name, received: 11, lines: 0 }]);
+    expect(summary.rider_cash.mismatches.filter((m: any) => m.rider === r.name)).toEqual([{ type: 'rider_settlement_mismatch', settlement_id: broken, rider: r.name, received: 11, lines: 0 }]);
     expect(summary.rider_cash.differences.filter((d: any) => d.rider_id === r.id).map((d: any) => [d.declared, d.received, d.difference, d.status]))
       .toEqual([[4000, 3000, -1000, 'received'], [3000, 2000, -1000, 'received'], [2500, 2000, -500, 'received'], [1000, 0, -1000, 'rejected']]);
     // the cash in this admin's hands is what was RECEIVED

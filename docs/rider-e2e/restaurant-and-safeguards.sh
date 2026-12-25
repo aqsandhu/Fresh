@@ -36,6 +36,9 @@ curl -s -X PUT $API/rider/tasks/$TID/pickup "${RH[@]}" -H 'Content-Type: applica
 curl -s -X PATCH $API/admin/riders/$RID/status "${AH[@]}" -H 'Content-Type: application/json' -d '{"status":"offline"}' >/dev/null
 check "deliver restaurant order" "$(curl -s -X PUT $API/rider/tasks/$TID/deliver "${RH[@]}" -H 'Content-Type: application/json' -d '{}' | jq -r .success)" "true"
 check "off-duty rider stays offline after delivery" "$($PSQL -c "select status from riders where id='$RID'")" "offline"
+# He holds the Rs 3,000 he just collected: a deleted rider's debt used to vanish with him.
+check "delete refused while he holds company cash" "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE $API/admin/riders/$RID "${AH[@]}")" "409"
+check "office receives the cash" "$(curl -s -X POST $API/admin/riders/$RID/cash-settlements/receive "${AH[@]}" -H 'Content-Type: application/json' -d '{"password":"Admin12345"}' | jq -r .data.amount)" "3000"
 check "delete allowed when free" "$(curl -s -X DELETE $API/admin/riders/$RID "${AH[@]}" | jq -r .success)" "true"
 check "deleted rider cannot log in" "$(curl -s -o /dev/null -w '%{http_code}' -X POST $API/rider/login -H 'Content-Type: application/json' -d '{"phone":"03451234567","password":"rider123"}')" "401"
 echo "RESULT pass=$pass fail=$fail"
