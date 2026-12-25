@@ -6,10 +6,10 @@ import { Platform, AppState, AppStateStatus } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import { useAuthStore } from '../store/authStore';
-import { useTaskStore, processQueuedAction } from '../store/taskStore';
+import { useTaskStore } from '../store/taskStore';
 import { useDutyStore } from '../store/dutyStore';
-import { offlineQueue } from '../utils/offlineQueue';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useOfflineSync } from '../hooks/useOfflineSync';
 import { notificationService, NotificationTapData } from '../services/notification.service';
 import { socketService } from '../services/socket.service';
 import { useT } from '../i18n';
@@ -102,7 +102,7 @@ const AuthNavigator = () => (
 /** Everything that must run while a rider is signed in. */
 const SessionEffects = () => {
   const { isOffline } = useOnlineStatus();
-  const wasOffline = useRef<boolean | null>(null);
+  useOfflineSync(isOffline);
 
   // Resume duty tracking, open the socket, register push, wire notification taps.
   useEffect(() => {
@@ -144,21 +144,6 @@ const SessionEffects = () => {
     const sub = AppState.addEventListener('change', onChange);
     return () => sub.remove();
   }, []);
-
-  // Replay the offline queue when connectivity returns.
-  useEffect(() => {
-    if (wasOffline.current === true && !isOffline) {
-      (async () => {
-        try {
-          await offlineQueue.processQueue(processQueuedAction);
-          await useTaskStore.getState().refreshAll();
-        } catch (error) {
-          console.error('[OfflineQueue] replay failed:', error);
-        }
-      })();
-    }
-    wasOffline.current = isOffline;
-  }, [isOffline]);
 
   return null;
 };

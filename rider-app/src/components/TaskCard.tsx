@@ -6,6 +6,7 @@ import { colors, spacing, typography, radius } from '../theme';
 import { formatCurrency, formatSlotRange, formatDate, haversineMeters, formatDistance, formatDateTime, formatTime } from '../utils/helpers';
 import { useT, tEnum } from '../i18n';
 import { Card, Badge } from './ui';
+import { UnsentChip } from './UnsentBanner';
 import { taskStatusTone, taskStatusIcon, taskTypeIcon, taskTypeColor, isAttaTask } from '../utils/taskMeta';
 
 interface TaskCardProps {
@@ -81,6 +82,7 @@ const TaskCard: React.FC<TaskCardProps> = ({ task, onPress, riderPoint, compact 
 
       {/* Footer chips */}
       <View style={styles.footer}>
+        <UnsentChip taskId={task.id} />
         {schedule ? (
           <View style={styles.chip}>
             <MaterialCommunityIcons name={task.isUrgent ? 'lightning-bolt' : 'clock-outline'} size={14} color={task.isUrgent ? colors.danger : colors.gray500} />

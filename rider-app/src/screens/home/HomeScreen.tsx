@@ -12,6 +12,7 @@ import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { useT } from '../../i18n';
 import DutyCard from '../../components/DutyCard';
 import TaskCard from '../../components/TaskCard';
+import UnsentBanner from '../../components/UnsentBanner';
 import Button from '../../components/Button';
 import { Banner, EmptyState, SectionTitle, StatTile } from '../../components/ui';
 import { colors, spacing, typography } from '../../theme';
@@ -32,7 +33,7 @@ const HomeScreen: React.FC = () => {
   const refreshProfile = useAuthStore((s) => s.refreshProfile);
   const { activeTasks, todayStats, myStats, refreshAll } = useTaskStore();
   const duty = useDutyStore();
-  const { isOffline, pendingActions } = useOnlineStatus();
+  const { isOffline } = useOnlineStatus();
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEYS.BG_LOCATION_BANNER_DISMISSED)
@@ -112,9 +113,7 @@ const HomeScreen: React.FC = () => {
         showsVerticalScrollIndicator={false}
       >
         {isOffline ? <Banner tone="warning" icon="wifi-off" message={t('common.offlineBanner')} style={styles.banner} /> : null}
-        {pendingActions > 0 ? (
-          <Banner tone="info" icon="cloud-sync-outline" message={t('common.pendingSync', { count: pendingActions })} style={styles.banner} />
-        ) : null}
+        <UnsentBanner style={styles.banner} />
         {duty.error === 'permission_revoked' ? (
           <Banner tone="danger" icon="map-marker-off-outline" message={t('duty.permissionRevoked')} onDismiss={duty.clearError} style={styles.banner} />
         ) : null}

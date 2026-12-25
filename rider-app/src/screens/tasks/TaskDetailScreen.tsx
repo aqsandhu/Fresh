@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, Image, TouchableOpacity, TextInput, Linking } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -12,13 +12,15 @@ import { getApiErrorMessage } from '../../services/api';
 import { getAccurateLocation, requestLocationPermissions, MAX_ACCURACY_FOR_PIN } from '../../services/location.service';
 import Button from '../../components/Button';
 import MapPreview from '../../components/MapPreview';
+import UnsentBanner from '../../components/UnsentBanner';
+import ProblemSheet, { problemLabel } from './ProblemSheet';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import { ScreenHeader, Card, Badge, Banner, BottomActionBar, SectionTitle, InfoRow, Sheet, EmptyState } from '../../components/ui';
 import { BOTTOM_BAR_CONTENT_PADDING } from '../../components/ui/BottomActionBar';
 import { colors, radius, spacing, typography } from '../../theme';
 import { formatCurrency, formatDate, formatSlotRange, formatDateTime, formatTime, openNavigation, openDialer, openWhatsApp, extractPhones } from '../../utils/helpers';
 import { taskStatusTone, taskStatusIcon, isAttaTask, primaryActionFor } from '../../utils/taskMeta';
-import { RootStackParamList, Task, GeoPoint, PROBLEM_REASONS, ProblemReason, taskReference, isTerminalTaskStatus } from '../../types';
+import { RootStackParamList, Task, GeoPoint, ProblemReason, taskReference, isTerminalTaskStatus } from '../../types';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
@@ -28,7 +30,7 @@ const TaskDetailScreen: React.FC = () => {
   const { taskId } = useRoute<RouteProp<RootStackParamList, 'TaskDetail'>>().params;
 
   const storeTask = useTaskStore((s) => [...s.activeTasks, ...s.completedTasks].find((x) => x.id === taskId) ?? null);
-  const { fetchTaskById, markPickedUp, markDelivered, failTask, markArrived, uploadProof, pinLocation, uploadDoorPicture, pendingTaskIds } = useTaskStore();
+  const { fetchTaskById, markPickedUp, markDelivered, failTask, markArrived, pinLocation, uploadDoorPicture, pendingTaskIds } = useTaskStore();
   const lastFix = useDutyStore((s) => s.lastFix);
 
   const [task, setTask] = useState<Task | null>(storeTask);
@@ -40,6 +42,7 @@ const TaskDetailScreen: React.FC = () => {
   const [adjusted, setAdjusted] = useState<GeoPoint | null>(null);
   const [deliverOpen, setDeliverOpen] = useState(false);
   const [problemOpen, setProblemOpen] = useState(false);
+  const sending = useRef(false);
 
   const busy = pendingTaskIds.includes(taskId);
 
@@ -124,51 +127,56 @@ const TaskDetailScreen: React.FC = () => {
     ]);
   };
 
-  const handleDeliver = async (notes: string, proofUri: string | null) => {
-    if (!task) return;
-    // Proof photo first (website privacy policy: riders photograph the
-    // delivered order). A failed upload must not strand the delivery — the
-    // rider decides whether to continue without it.
-    if (proofUri) {
-      try {
-        await uploadProof(task.id, proofUri, 'delivery');
-      } catch (error) {
-        const goOn = await new Promise<boolean>((resolve) =>
-          Alert.alert(t('proof.uploadFailedTitle'), t('proof.uploadFailedBody', { reason: getApiErrorMessage(error) }), [
-            { text: t('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
-            { text: t('proof.continueWithout'), onPress: () => resolve(true) },
-          ])
-        );
-        if (!goOn) return;
-      }
-    }
+  // `sending` turns true at the first tap, before the screen can redraw.
+  const once = async (work: () => Promise<void>) => {
+    if (sending.current) return;
+    sending.current = true;
     try {
-      await markDelivered(task.id, notes || undefined);
-      setDeliverOpen(false);
-      Alert.alert(t('action.delivered'), t('action.deliverDone'), [{ text: t('common.ok'), onPress: () => navigation.goBack() }]);
-    } catch (error) {
-      if (error instanceof QueuedOfflineError) {
-        setDeliverOpen(false);
-        Alert.alert(t('action.delivered'), t('action.deliverQueued'), [{ text: t('common.ok'), onPress: () => navigation.goBack() }]);
-        return;
-      }
-      Alert.alert(t('action.deliverFailed'), getApiErrorMessage(error));
+      await work();
+    } finally {
+      sending.current = false;
     }
   };
+  const finish = (title: string, body: string) =>
+    Alert.alert(title, body, [{ text: t('common.ok'), onPress: () => navigation.goBack() }]);
 
-  const handleProblem = async (reason: ProblemReason, details: string) => {
-    if (!task) return;
-    // Stored in rider_tasks.notes — English label keeps it readable for admins.
-    const label = tEnumReason(reason);
-    const note = details.trim() ? `${label}: ${details.trim()}` : label;
-    try {
-      await failTask(task.id, note);
-      setProblemOpen(false);
-      Alert.alert(t('action.reportProblem'), t('action.problemDone'), [{ text: t('common.ok'), onPress: () => navigation.goBack() }]);
-    } catch (error) {
-      Alert.alert(t('action.problemFailed'), getApiErrorMessage(error));
-    }
-  };
+  // The photo is kept on the phone and follows the delivery; it never holds it up.
+  const handleDeliver = (notes: string, proofUri: string | null) =>
+    once(async () => {
+      if (!task) return;
+      try {
+        await markDelivered(task.id, notes || undefined, proofUri);
+        setDeliverOpen(false);
+        finish(t('action.delivered'), t('action.deliverDone'));
+      } catch (error) {
+        if (error instanceof QueuedOfflineError) {
+          setDeliverOpen(false);
+          finish(t('action.delivered'), t('action.deliverQueued'));
+          return;
+        }
+        Alert.alert(t('action.deliverFailed'), getApiErrorMessage(error));
+      }
+    });
+
+  const handleProblem = (reason: ProblemReason, details: string) =>
+    once(async () => {
+      if (!task) return;
+      // Stored in rider_tasks.notes — English label keeps it readable for admins.
+      const label = problemLabel(reason);
+      const note = details.trim() ? `${label}: ${details.trim()}` : label;
+      try {
+        await failTask(task.id, note);
+        setProblemOpen(false);
+        finish(t('action.reportProblem'), t('action.problemDone'));
+      } catch (error) {
+        if (error instanceof QueuedOfflineError) {
+          setProblemOpen(false);
+          finish(t('action.reportProblem'), t('action.problemQueued'));
+          return;
+        }
+        Alert.alert(t('action.problemFailed'), getApiErrorMessage(error));
+      }
+    });
 
   const handleCall = () => {
     if (!task) return;
@@ -263,8 +271,6 @@ const TaskDetailScreen: React.FC = () => {
     }
   };
 
-  const tEnumReason = (reason: ProblemReason) => tEnumProblem(reason);
-
   // ── Render ──────────────────────────────────────────────────────────────
   if (loading) {
     return (
@@ -321,6 +327,7 @@ const TaskDetailScreen: React.FC = () => {
 
       <ScrollView contentContainerStyle={[styles.content, !terminal && { paddingBottom: BOTTOM_BAR_CONTENT_PADDING }]} showsVerticalScrollIndicator={false}>
         {loadError ? <Banner tone="warning" icon="alert-circle-outline" message={loadError} actionLabel={t('common.retry')} onAction={load} style={styles.block} /> : null}
+        <UnsentBanner taskId={task.id} />
         {task.isUrgent ? <Banner tone="danger" icon="lightning-bolt" title={t('tasks.urgent')} message={t('detail.urgentEta', { eta: task.urgentEta || '—' })} style={styles.block} /> : null}
 
         {/* Order Collection Point — rider collects here and the cash goes here */}
@@ -626,16 +633,6 @@ const TotalRow: React.FC<{ label: string; value: string; bold?: boolean }> = ({ 
   </View>
 );
 
-const tEnumProblem = (reason: ProblemReason): string =>
-  ({
-    customer_unreachable: 'Customer not reachable',
-    wrong_address: 'Wrong or incomplete address',
-    customer_refused: 'Customer refused the order',
-    damaged_items: 'Items damaged or missing',
-    vehicle_issue: 'Vehicle / personal emergency',
-    other: 'Other',
-  })[reason];
-
 const DeliverSheet: React.FC<{
   visible: boolean;
   task: Task;
@@ -737,61 +734,6 @@ const DeliverSheet: React.FC<{
   );
 };
 
-const ProblemSheet: React.FC<{
-  visible: boolean;
-  busy: boolean;
-  onClose: () => void;
-  onSubmit: (reason: ProblemReason, details: string) => void;
-}> = ({ visible, busy, onClose, onSubmit }) => {
-  const { t } = useT();
-  const [reason, setReason] = useState<ProblemReason | null>(null);
-  const [details, setDetails] = useState('');
-
-  useEffect(() => {
-    if (visible) {
-      setReason(null);
-      setDetails('');
-    }
-  }, [visible]);
-
-  const detailsRequired = reason === 'other';
-  const canSubmit = useMemo(() => !!reason && (!detailsRequired || details.trim().length >= 5), [reason, detailsRequired, details]);
-
-  const submit = () => {
-    if (!reason) return;
-    if (detailsRequired && details.trim().length < 5) {
-      Alert.alert(t('action.problemTitle'), t('action.problemDetailsRequired'));
-      return;
-    }
-    Alert.alert(t('action.problemTitle'), t('action.problemBody'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      { text: t('action.problemSubmit'), style: 'destructive', onPress: () => onSubmit(reason, details) },
-    ]);
-  };
-
-  return (
-    <Sheet
-      visible={visible}
-      title={t('action.problemTitle')}
-      onClose={onClose}
-      footer={<Button title={t('action.problemSubmit')} icon="alert-circle-outline" variant="danger" size="large" fullWidth onPress={submit} loading={busy} disabled={!canSubmit} testID="problem-submit" />}
-    >
-      <Text style={styles.sheetBody}>{t('action.problemBody')}</Text>
-      {PROBLEM_REASONS.map((r) => {
-        const on = reason === r;
-        return (
-          <TouchableOpacity key={r} style={[styles.radioRow, on && styles.radioRowOn]} onPress={() => setReason(r)} accessibilityRole="radio" accessibilityState={{ selected: on }}>
-            <MaterialCommunityIcons name={on ? 'radiobox-marked' : 'radiobox-blank'} size={24} color={on ? colors.danger : colors.gray500} />
-            <Text style={[styles.radioText, on && styles.radioTextOn]}>{t(`action.problem.${r}` as const)}</Text>
-          </TouchableOpacity>
-        );
-      })}
-      <Text style={styles.inputLabel}>{t('action.problemDetails')}{detailsRequired ? ' *' : ''}</Text>
-      <TextInput style={styles.textArea} value={details} onChangeText={setDetails} placeholder={t('action.problemDetailsPlaceholder')} placeholderTextColor={colors.gray400} multiline maxLength={400} />
-    </Sheet>
-  );
-};
-
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
@@ -841,7 +783,6 @@ const styles = StyleSheet.create({
   proofRow: { marginTop: spacing.lg },
   contactRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
   hiddenHint: { fontSize: typography.size.sm, color: colors.textSecondary, marginBottom: spacing.md, lineHeight: typography.size.sm * 1.5 },
-  sheetBody: { fontSize: typography.size.sm, color: colors.textSecondary, marginBottom: spacing.md, lineHeight: typography.size.sm * 1.5 },
   sheetCash: { alignItems: 'center', paddingVertical: spacing.lg, backgroundColor: colors.gray900, borderRadius: radius.lg, marginBottom: spacing.md },
   sheetCashLabel: { fontSize: typography.size.xs, color: colors.gray400, textTransform: 'uppercase', letterSpacing: 0.8 },
   sheetCashAmount: { fontSize: typography.size.hero, fontWeight: typography.weight.heavy, color: colors.white },
@@ -850,10 +791,6 @@ const styles = StyleSheet.create({
   checkText: { flex: 1, fontSize: typography.size.md, fontWeight: typography.weight.semibold, color: colors.text },
   inputLabel: { fontSize: typography.size.sm, fontWeight: typography.weight.semibold, color: colors.text, marginTop: spacing.lg, marginBottom: spacing.xs },
   textArea: { minHeight: 80, borderWidth: 1.5, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, fontSize: typography.size.md, color: colors.text, textAlignVertical: 'top', backgroundColor: colors.gray50 },
-  radioRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md, paddingHorizontal: spacing.sm, borderRadius: radius.md },
-  radioRowOn: { backgroundColor: colors.dangerSoft },
-  radioText: { fontSize: typography.size.md, color: colors.text },
-  radioTextOn: { fontWeight: typography.weight.bold, color: colors.danger },
 });
 
 export default TaskDetailScreen;

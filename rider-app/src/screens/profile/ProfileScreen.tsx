@@ -8,6 +8,7 @@ import { useTaskStore } from '../../store/taskStore';
 import { useDutyStore } from '../../store/dutyStore';
 import { useT, tEnum } from '../../i18n';
 import Button from '../../components/Button';
+import { useUnsentEntries } from '../../hooks/useOfflineSync';
 import { ScreenHeader, Card, Badge, StatTile } from '../../components/ui';
 import { colors, radius, spacing, typography } from '../../theme';
 import { formatCurrency, getInitials, getRatingColor } from '../../utils/helpers';
@@ -39,6 +40,7 @@ const ProfileScreen: React.FC = () => {
   const { rider, logout, refreshProfile } = useAuthStore();
   const myStats = useTaskStore((s) => s.myStats);
   const isOnDuty = useDutyStore((s) => s.isOnDuty);
+  const unsent = useUnsentEntries().length;
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -47,7 +49,7 @@ const ProfileScreen: React.FC = () => {
   }, [refreshProfile]);
 
   const handleLogout = () => {
-    Alert.alert(t('profile.logoutConfirmTitle'), t('profile.logoutConfirmBody'), [
+    Alert.alert(t('profile.logoutConfirmTitle'), unsent > 0 ? t('unsent.signOutBody', { count: unsent }) : t('profile.logoutConfirmBody'), [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('profile.logout'), style: 'destructive', onPress: () => logout().catch(() => {}) },
     ]);

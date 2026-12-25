@@ -5,9 +5,11 @@ const mockApi = { get: jest.fn(), post: jest.fn(), put: jest.fn() };
 jest.mock('../src/services/api', () => {
   class ApiError extends Error {
     status: number | null;
-    constructor(message: string, status: number | null) {
+    isNetwork: boolean;
+    constructor(message: string, status: number | null, isNetwork = false) {
       super(message);
       this.status = status;
+      this.isNetwork = isNetwork;
     }
   }
   return { __esModule: true, ApiError, get default() { return mockApi; } };
@@ -110,6 +112,33 @@ describe('task service', () => {
     mockApi.post.mockResolvedValueOnce({ success: true, data: { url: 'https://cdn/d.jpg' } });
     expect(await taskService.uploadDoorPicture('t1', 'file://d.jpg')).toBe('https://cdn/d.jpg');
     expect(mockApi.post.mock.calls[1][0]).toBe('/rider/tasks/t1/door-picture');
+  });
+
+  it('a step confirmed by the server counts even when the task cannot be read again', async () => {
+    mockApi.put.mockResolvedValue({ success: true, data: { alreadyDone: true } });
+    mockApi.post.mockResolvedValue({ success: true, data: {} });
+    mockApi.get.mockResolvedValueOnce({ success: true, data: { id: 't1', status: 'completed' } });
+    expect(await taskService.markDelivered('t1', 'x')).toMatchObject({ id: 't1', status: 'completed' });
+    mockApi.get.mockRejectedValue(new Error('timeout'));
+    expect(await taskService.markDelivered('t1')).toBeNull();
+    expect(await taskService.markPickedUp('t1')).toBeNull();
+    expect(await taskService.failTask('t1', 'r'.repeat(600))).toBeNull();
+    expect(mockApi.post.mock.calls[0]).toEqual(['/rider/tasks/t1/cancel', { reason: 'r'.repeat(500) }]);
+  });
+
+  it('a Wi-Fi login page answering 200 is no connection, never a delivery', async () => {
+    mockApi.put.mockResolvedValue('<html>Sign in to the hotspot</html>');
+    await expect(taskService.markDelivered('t1')).rejects.toMatchObject({ isNetwork: true });
+    mockApi.put.mockResolvedValue({ login: 'please' });
+    await expect(taskService.markPickedUp('t1')).rejects.toMatchObject({ isNetwork: true });
+  });
+
+  it('a refused entry is reported to the office with its cash', async () => {
+    mockApi.post.mockResolvedValue({ success: true, data: {} });
+    await taskService.reportSyncIssue({ entryId: 'e1', action: 'deliver', taskId: 't1', reference: 'FB-1', reason: ' ', savedAt: 0, cashAmount: 900 });
+    expect(mockApi.post).toHaveBeenCalledWith('/rider/sync-issues', {
+      entry_id: 'e1', action: 'deliver', task_id: 't1', reference: 'FB-1', reason: 'Refused by the server', saved_at: '1970-01-01T00:00:00.000Z', cash_amount: 900,
+    });
   });
 
   it('a refusal carries the server reason', async () => {

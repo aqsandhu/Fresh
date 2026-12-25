@@ -6,6 +6,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTaskStore } from '../../store/taskStore';
 import { useAuthStore } from '../../store/authStore';
 import { useT } from '../../i18n';
+import UnsentBanner from '../../components/UnsentBanner';
 import { ScreenHeader, Card, StatTile, SectionTitle, EmptyState, Banner } from '../../components/ui';
 import { colors, radius, spacing, typography } from '../../theme';
 import { formatCurrency, formatDateTime } from '../../utils/helpers';
@@ -85,6 +86,7 @@ const EarningsScreen: React.FC = () => {
 
       <View style={styles.block}>
         <SectionTitle title={t('earnings.cashTitle')} />
+        <UnsentBanner />
         <Card>
           <CashRow label={t('earnings.cashWithYou')} value={formatCurrency(pay?.cashInHand ?? 0)} />
           <CashRow label={t('earnings.yourShare')} value={`− ${formatCurrency(pay?.unsettledEarned ?? 0)}`} />

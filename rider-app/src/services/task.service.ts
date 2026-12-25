@@ -10,8 +10,9 @@ import {
   GeoPoint,
   RiderReviews,
   CashSettlement,
+  TaskActionName,
 } from '../types';
-import { API_BASE_URL } from '../utils/constants';
+import { API_BASE_URL, PHOTO_UPLOAD_TIMEOUT } from '../utils/constants';
 import { toNumber, toNumberOrNull } from '../utils/helpers';
 
 // Server host derived from the API base URL (handles localhost→LAN IP).
@@ -200,6 +201,11 @@ export const mapTask = (row: any): Task => {
 };
 
 const unwrap = <T>(response: ApiResponse<T>, fallbackMessage: string): T => {
+  // A Wi-Fi login page or a proxy can answer 200 in the server's place. Only
+  // our own answer counts — anything else is the same as no connection.
+  if (response !== null && response !== undefined && (typeof response !== 'object' || typeof response.success !== 'boolean')) {
+    throw new ApiError(fallbackMessage, null, true);
+  }
   if (!response || response.success === false) {
     throw new ApiError(response?.message || fallbackMessage, null);
   }
@@ -224,31 +230,69 @@ class TaskService {
     return mapTask(unwrap(response, 'Failed to fetch task'));
   }
 
+  /**
+   * The step is recorded; now read the task again. When only that reading
+   * fails the step still counts as done (null = nothing fresh to show) — it
+   * must not be reported to the rider as "not sent".
+   */
+  private async readBack(taskId: string): Promise<Task | null> {
+    try {
+      return await this.getTaskById(taskId);
+    } catch {
+      return null;
+    }
+  }
+
   /** assigned → in_progress (also flips the order to out_for_delivery if needed). */
-  async markPickedUp(taskId: string, notes?: string): Promise<Task> {
-    const response = await apiService.put<ApiResponse<null>>(`/rider/tasks/${taskId}/pickup`, {
+  async markPickedUp(taskId: string, notes?: string): Promise<Task | null> {
+    const response = await apiService.put<ApiResponse<unknown>>(`/rider/tasks/${taskId}/pickup`, {
       notes: notes || undefined,
     });
     unwrap(response, 'Failed to confirm pickup');
-    return this.getTaskById(taskId);
+    return this.readBack(taskId);
   }
 
-  /** in_progress → completed (order → delivered; COD → paid). */
-  async markDelivered(taskId: string, notes?: string): Promise<Task> {
-    const response = await apiService.put<ApiResponse<null>>(`/rider/tasks/${taskId}/deliver`, {
+  /**
+   * in_progress → completed (order → delivered; COD → paid). Sent again after a
+   * lost answer, the server confirms it without booking it twice.
+   */
+  async markDelivered(taskId: string, notes?: string): Promise<Task | null> {
+    const response = await apiService.put<ApiResponse<unknown>>(`/rider/tasks/${taskId}/deliver`, {
       notes: notes || undefined,
     });
     unwrap(response, 'Failed to confirm delivery');
-    return this.getTaskById(taskId);
+    return this.readBack(taskId);
   }
 
   /** Mark the task failed with a reason — the order itself is untouched. */
-  async failTask(taskId: string, reason: string): Promise<Task> {
-    const response = await apiService.post<ApiResponse<any>>(`/rider/tasks/${taskId}/cancel`, {
+  async failTask(taskId: string, reason: string): Promise<Task | null> {
+    const response = await apiService.post<ApiResponse<unknown>>(`/rider/tasks/${taskId}/cancel`, {
       reason: reason.slice(0, 500),
     });
     unwrap(response, 'Failed to report the problem');
-    return this.getTaskById(taskId);
+    return this.readBack(taskId);
+  }
+
+  /** Tell the office that the server refused something this rider had saved. */
+  async reportSyncIssue(issue: {
+    entryId: string;
+    action: TaskActionName;
+    taskId?: string;
+    reference?: string;
+    reason: string;
+    savedAt: number;
+    cashAmount?: number | null;
+  }): Promise<void> {
+    const response = await apiService.post<ApiResponse<unknown>>('/rider/sync-issues', {
+      entry_id: issue.entryId.slice(0, 100),
+      action: issue.action,
+      task_id: issue.taskId?.slice(0, 64) ?? null,
+      reference: issue.reference?.slice(0, 60) ?? null,
+      reason: issue.reason.trim().slice(0, 500) || 'Refused by the server',
+      saved_at: new Date(issue.savedAt).toISOString(),
+      cash_amount: issue.cashAmount ?? null,
+    });
+    unwrap(response, 'Failed to tell the office');
   }
 
   async getTodayStats(): Promise<DailyStats> {
@@ -345,7 +389,9 @@ class TaskService {
       name: `proof_${taskId}_${stage}.jpg`,
     } as any);
     formData.append('stage', stage);
-    const response = await apiService.post<ApiResponse<{ url: string }>>(`/rider/tasks/${taskId}/proof`, formData);
+    const response = await apiService.post<ApiResponse<{ url: string }>>(`/rider/tasks/${taskId}/proof`, formData, {
+      timeout: PHOTO_UPLOAD_TIMEOUT,
+    });
     const data = unwrap(response, 'Failed to upload the proof photo');
     return fixImageUrl(data.url) || data.url;
   }

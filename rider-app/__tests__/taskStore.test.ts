@@ -18,26 +18,46 @@ const mockService = {
 };
 // Getters: the mocks are read when used, not when the module is first loaded.
 jest.mock('../src/services/task.service', () => ({ get taskService() { return mockService; } }));
-const mockQueue = { addAction: jest.fn(async () => undefined) };
-jest.mock('../src/utils/offlineQueue', () => ({ get offlineQueue() { return mockQueue; } }));
 jest.mock('../src/services/api', () => ({
-  isNetworkError: (e: { offline?: boolean }) => !!e?.offline,
+  ApiError: class extends Error {},
   getApiErrorMessage: (e: { message?: string }) => e?.message || 'error',
+}));
+jest.mock('../src/store/authStore', () => ({ useAuthStore: { getState: () => ({ rider: { id: 'r1' } }) } }));
+const mockDuty = { isOnDuty: false, isSwitching: false };
+jest.mock('../src/store/dutyStore', () => ({ useDutyStore: { getState: () => mockDuty } }));
+const mockPhotos = { keepPhoto: jest.fn(), findPhoto: jest.fn(), forgetPhoto: jest.fn() };
+jest.mock('../src/services/proofFiles', () => ({
+  keepPhoto: (...a: unknown[]) => mockPhotos.keepPhoto(...a),
+  findPhoto: (...a: unknown[]) => mockPhotos.findPhoto(...a),
+  forgetPhoto: (...a: unknown[]) => mockPhotos.forgetPhoto(...a),
 }));
 const mockAuth = { updateDutyStatus: jest.fn(async (on: boolean) => ({ on })) };
 jest.mock('../src/services/auth.service', () => ({ __esModule: true, get default() { return mockAuth; } }));
 
 import { useTaskStore, processQueuedAction, QueuedOfflineError } from '../src/store/taskStore';
+import { offlineQueue } from '../src/utils/offlineQueue';
 import type { Task } from '../src/types';
 
 const task = (id: string, over: Partial<Task> = {}): Task =>
   ({ id, orderId: `o-${id}`, status: 'assigned', sequence: 0, assignedAt: '2026-11-15T08:00:00Z', ...over } as unknown as Task);
-const offline = Object.assign(new Error('Network Error'), { offline: true });
+const offline = Object.assign(new Error('Network Error'), { isAxiosError: true });
+const refused = (message: string, status = 409) =>
+  Object.assign(new Error('Request failed'), { isAxiosError: true, response: { status, data: { success: false, message } } });
 const store = () => useTaskStore.getState();
 
-beforeEach(() => {
+beforeEach(async () => {
   // reset (not just clear): a rejection set up in one test must not leak into the next
-  jest.resetAllMocks();
+  for (const m of [...Object.values(mockService), mockAuth.updateDutyStatus, ...Object.values(mockPhotos)]) m.mockReset();
+  Object.assign(mockService, { reportSyncIssue: jest.fn(async () => undefined) });
+  mockPhotos.keepPhoto.mockImplementation(async (uri: string) => `kept:${uri}`);
+  mockPhotos.findPhoto.mockImplementation(async (uri: string) => uri);
+  Object.assign(mockDuty, { isOnDuty: false, isSwitching: false });
+  // Start with nothing on the phone: let what the last test left go out.
+  offlineQueue.configure({ owner: () => 'r1', send: async () => undefined });
+  await offlineQueue.processQueue(true);
+  await offlineQueue.idle();
+  for (const e of offlineQueue.getSnapshot()) await offlineQueue.dismiss(e.id);
+  offlineQueue.configure({ send: processQueuedAction });
   store().reset();
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
@@ -86,18 +106,26 @@ describe('pickup / delivery', () => {
     expect(store().pendingTaskIds).toEqual([]);
   });
 
-  it('pickup offline: queued, shown as picked up, and the screen is told it was queued', async () => {
+  it('pickup offline: saved on the phone, shown as picked up, and the screen is told it waits', async () => {
     mockService.markPickedUp.mockRejectedValue(offline);
     await expect(store().markPickedUp('t1')).rejects.toBeInstanceOf(QueuedOfflineError);
-    expect(mockQueue.addAction).toHaveBeenCalledWith('task_action', { action: 'pickup', taskId: 't1', notes: undefined });
+    expect((await offlineQueue.getQueue())[0].payload).toMatchObject({ action: 'pickup', taskId: 't1' });
     expect(store().activeTasks[0].status).toBe('in_progress');
     expect(store().pendingTaskIds).toEqual([]);
   });
 
-  it('a real server refusal is NOT queued', async () => {
-    mockService.markPickedUp.mockRejectedValue(new Error('Not your task'));
+  it('a real server refusal of a pickup is shown and NOT kept', async () => {
+    mockService.markPickedUp.mockRejectedValue(refused('Not your task'));
     await expect(store().markPickedUp('t1')).rejects.toThrow('Not your task');
-    expect(mockQueue.addAction).not.toHaveBeenCalled();
+    expect(offlineQueue.getSnapshot()).toEqual([]);
+    expect(store().activeTasks[0].status).toBe('assigned');
+  });
+
+  it('confirmed, but the task could not be read again: it still counts as done', async () => {
+    mockService.markDelivered.mockResolvedValue(null);
+    expect(await store().markDelivered('t1')).toMatchObject({ id: 't1', status: 'completed' });
+    expect(offlineQueue.getSnapshot()).toEqual([]);
+    expect(store().activeTasks).toEqual([]);
   });
 
   it('delivery online: moves to completed and refreshes the stats', async () => {
@@ -110,11 +138,70 @@ describe('pickup / delivery', () => {
     expect(mockService.getTodayStats).toHaveBeenCalled();
   });
 
-  it('delivery offline: queued and shown as delivered', async () => {
-    mockService.markDelivered.mockRejectedValue(offline);
+  it.each([['no signal', offline], ['a server fault', refused('Internal server error', 500)]])('delivery with %s: saved with its cash and shown as delivered', async (_n, error) => {
+    useTaskStore.setState({ activeTasks: [task('t1', { codAmount: 3000, orderNumber: 'FB-9' })] });
+    mockService.markDelivered.mockRejectedValue(error);
     await expect(store().markDelivered('t1', 'left at door')).rejects.toBeInstanceOf(QueuedOfflineError);
-    expect(mockQueue.addAction).toHaveBeenCalledWith('task_action', { action: 'deliver', taskId: 't1', notes: 'left at door' });
+    expect((await offlineQueue.getQueue())[0].payload).toMatchObject({ action: 'deliver', taskId: 't1', notes: 'left at door', cashAmount: 3000, reference: 'FB-9' });
     expect(store().completedTasks.map((t) => t.id)).toEqual(['t1']);
+  });
+
+  it('a refresh does not bring a locally delivered task back while its delivery waits', async () => {
+    mockService.markDelivered.mockRejectedValue(offline);
+    await store().markDelivered('t1').catch(() => undefined);
+    mockService.getActiveTasks.mockResolvedValue([task('t1', { status: 'in_progress' }), task('t2')]);
+    mockService.getCompletedTasks.mockResolvedValue([task('t9', { status: 'completed' })]);
+    mockService.getTaskById.mockResolvedValue(task('t1', { status: 'in_progress' }));
+    await store().refreshAll();
+    expect(store().activeTasks.map((t) => t.id)).toEqual(['t2']);
+    expect(store().completedTasks.map((t) => t.id)).toEqual(['t1', 't9']);
+    expect((await store().fetchTaskById('t1')).status).toBe('completed');
+    expect(store().activeTasks.map((t) => t.id)).toEqual(['t2']);
+  });
+
+  it('with no signal the task still opens from the copy saved with its entry', async () => {
+    mockService.failTask.mockRejectedValue(offline);
+    await expect(store().failTask('t1', 'Customer not reachable')).rejects.toBeInstanceOf(QueuedOfflineError);
+    expect(store().activeTasks).toEqual([]);
+    mockService.getTaskById.mockRejectedValue(offline);
+    expect(await store().fetchTaskById('t1')).toMatchObject({ id: 't1', status: 'failed', notes: 'Customer not reachable' });
+    await expect(store().fetchTaskById('t5')).rejects.toBe(offline);
+  });
+
+  it('a list asked for before the delivery was confirmed does not bring the task back', async () => {
+    let answer: (tasks: Task[]) => void = () => undefined;
+    mockService.getActiveTasks.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    const refresh = store().fetchActiveTasks();
+    mockService.markDelivered.mockResolvedValue(task('t1', { status: 'completed' }));
+    await store().markDelivered('t1');
+    answer([task('t1', { status: 'in_progress' })]);
+    await refresh;
+    expect(store().activeTasks).toEqual([]);
+  });
+
+  it('a refused delivery: the reason on screen, the task stays, the office is told about the cash', async () => {
+    useTaskStore.setState({ activeTasks: [task('t1', { status: 'in_progress', codAmount: 500, orderNumber: 'FB-1' })] });
+    mockService.markDelivered.mockRejectedValue(refused('Order is cancelled and cannot be delivered'));
+    await expect(store().markDelivered('t1')).rejects.toThrow('Order is cancelled and cannot be delivered');
+    await offlineQueue.idle();
+    expect(store().activeTasks.map((t) => t.id)).toEqual(['t1']);
+    expect((mockService as unknown as { reportSyncIssue: jest.Mock }).reportSyncIssue).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'deliver', taskId: 't1', reference: 'FB-1', cashAmount: 500, reason: 'Order is cancelled and cannot be delivered' })
+    );
+  });
+
+  it('the photo is copied, follows the delivery, and the copy is deleted once it is there', async () => {
+    mockService.markDelivered.mockResolvedValue(task('t1', { status: 'completed' }));
+    mockService.uploadProof.mockRejectedValueOnce(offline).mockResolvedValue('https://cdn/p.jpg');
+    await store().markDelivered('t1', undefined, 'file://cam.jpg');
+    await offlineQueue.idle();
+    expect((await offlineQueue.getQueue()).map((e) => e.payload.action)).toEqual(['proof']);
+    expect(mockPhotos.forgetPhoto).not.toHaveBeenCalled();
+    await offlineQueue.processQueue(true);
+    await offlineQueue.idle();
+    expect(mockService.uploadProof).toHaveBeenLastCalledWith('t1', 'kept:file://cam.jpg', 'delivery');
+    expect(mockPhotos.forgetPhoto).toHaveBeenCalledWith('kept:file://cam.jpg');
+    expect(store().completedTasks[0].deliveryProofImage).toBe('https://cdn/p.jpg');
   });
 
   it('a failed task leaves both lists', async () => {
@@ -169,24 +256,41 @@ describe('at the door', () => {
   });
 });
 
-describe('replaying queued actions', () => {
-  it('duty status', async () => {
-    await processQueuedAction({ type: 'update_status', payload: { status: 'available' } } as never);
-    expect(mockAuth.updateDutyStatus).toHaveBeenCalledWith(true);
-    await processQueuedAction({ type: 'update_status', payload: {} } as never);
+describe('sending what was saved', () => {
+  const entry = (type: string, payload: object) => ({ type, payload, riderId: 'r1' }) as never;
+
+  it('duty status: only while it is still what the rider wants', async () => {
+    mockDuty.isOnDuty = true;
+    await processQueuedAction(entry('update_status', { status: 'available' }));
+    expect(mockAuth.updateDutyStatus).toHaveBeenLastCalledWith(true);
+    await processQueuedAction(entry('update_status', { status: 'offline' })); // back on duty since
+    expect(mockAuth.updateDutyStatus).toHaveBeenCalledTimes(1);
+    mockDuty.isOnDuty = false;
+    await processQueuedAction(entry('update_status', {}));
     expect(mockAuth.updateDutyStatus).toHaveBeenLastCalledWith(false);
+    mockDuty.isSwitching = true;
+    await expect(processQueuedAction(entry('update_status', {}))).rejects.toThrow('Duty is being switched');
   });
 
-  it('pickup and delivery', async () => {
-    await processQueuedAction({ type: 'task_action', payload: { action: 'pickup', taskId: 't1' } } as never);
-    await processQueuedAction({ type: 'task_action', payload: { action: 'deliver', taskId: 't1', notes: 'n' } } as never);
+  it('pickup, delivery and problem report', async () => {
+    mockService.markPickedUp.mockResolvedValue(task('t1', { status: 'in_progress' }));
+    mockService.markDelivered.mockResolvedValue(task('t1', { status: 'completed' }));
+    mockService.failTask.mockResolvedValue(null);
+    await processQueuedAction(entry('task_action', { action: 'pickup', taskId: 't1' }));
+    expect(store().activeTasks.map((t) => t.status)).toEqual(['in_progress']);
+    await processQueuedAction(entry('task_action', { action: 'deliver', taskId: 't1', notes: 'n' }));
+    await processQueuedAction(entry('task_action', { action: 'fail', taskId: 't2', reason: 'Refused' }));
     expect(mockService.markPickedUp).toHaveBeenCalledWith('t1', undefined);
     expect(mockService.markDelivered).toHaveBeenCalledWith('t1', 'n');
+    expect(mockService.failTask).toHaveBeenCalledWith('t2', 'Refused');
+    expect(store().completedTasks.map((t) => t.id)).toEqual(['t1']);
   });
 
-  it('a broken or unknown action is refused as a 400 (dropped, not retried for ever)', async () => {
-    await expect(processQueuedAction({ type: 'task_action', payload: { action: 'pickup' } } as never)).rejects.toMatchObject({ response: { status: 400 } });
-    await expect(processQueuedAction({ type: 'task_action', payload: { action: 'fly', taskId: 't' } } as never)).rejects.toMatchObject({ response: { status: 400 } });
-    await expect(processQueuedAction({ type: 'mystery', payload: {} } as never)).rejects.toMatchObject({ response: { status: 400 } });
+  it('a photo whose file is gone, or an entry nobody can read, is refused (shown and reported), not retried for ever', async () => {
+    mockPhotos.findPhoto.mockResolvedValue(null);
+    await expect(processQueuedAction(entry('task_action', { action: 'proof', taskId: 't1', proofUri: 'file://x' }))).rejects.toMatchObject({ response: { status: 410 } });
+    await expect(processQueuedAction(entry('task_action', { action: 'pickup' }))).rejects.toMatchObject({ response: { status: 400 } });
+    await expect(processQueuedAction(entry('task_action', { action: 'fly', taskId: 't' }))).rejects.toMatchObject({ response: { status: 400 } });
+    await expect(processQueuedAction(entry('mystery', {}))).rejects.toMatchObject({ response: { status: 400 } });
   });
 });

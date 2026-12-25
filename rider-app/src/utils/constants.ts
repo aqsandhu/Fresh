@@ -40,6 +40,8 @@ const getApiBaseUrl = (): string => {
 
 export const API_BASE_URL = getApiBaseUrl();
 export const API_TIMEOUT = 30000;
+/** A photo on a weak 2G signal needs minutes, not seconds; it uploads in the background. */
+export const PHOTO_UPLOAD_TIMEOUT = 180000;
 
 /** App version shown in Login/Settings — from app.json via expo-constants. */
 export const APP_VERSION: string =
@@ -64,7 +66,10 @@ export const STORAGE_KEYS = {
   SETTINGS: 'settings-storage',
   AUTH: 'auth-storage',
   DUTY: 'duty-storage',
+  /** Old one-list queue; read once and moved to UNSENT_ENTRY keys. */
   OFFLINE_QUEUE: '@offline_queue',
+  /** Prefix: one key per entry saved on the phone until the server has it. */
+  UNSENT_ENTRY: '@rider_unsent:',
   LOCATION_DISCLOSURE: 'fb_rider_location_disclosure_v1',
   BG_LOCATION_BANNER_DISMISSED: 'fb_rider_bg_location_banner_dismissed',
 } as const;
