@@ -24,7 +24,8 @@ jest.mock('@/lib/phoneAutoFill', () => ({
   startSmsOtpListener: () => () => undefined,
   e164ToLocalPk: () => null,
 }));
-jest.mock('@/lib/phoneStorage', () => ({ setLastPhone: jest.fn(async () => undefined), getLastPhone: async () => null }));
+jest.mock('@/lib/phoneStorage', () => ({ setLastPhone: jest.fn(async () => undefined), rememberPinPhone: jest.fn(async () => undefined), getLastPhone: async () => null }));
+jest.mock('@services/auth.service', () => ({ __esModule: true, authService: { checkOtpCode: jest.fn() } }));
 jest.mock('@utils/authRedirect', () => ({ finishAuthRedirect: jest.fn() }));
 jest.mock('@components/auth/PinInput', () => {
   const { TextInput: TI } = jest.requireActual('react-native');
@@ -45,7 +46,7 @@ jest.mock('@store', () => {
 
 import { RegisterScreen } from '@screens/auth/RegisterScreen';
 const auth = require('@store').__auth;
-const Toast = require('react-native-toast-message').default;
+const { authService } = require('@services/auth.service');
 const { finishAuthRedirect } = require('@utils/authRedirect');
 
 beforeEach(() => {
@@ -53,6 +54,7 @@ beforeEach(() => {
   auth.sendOtp.mockResolvedValue({ userExists: false, channel: 'sms' });
   auth.register.mockResolvedValue(undefined);
   auth.setPin.mockResolvedValue(undefined);
+  authService.checkOtpCode.mockResolvedValue('pass-1');
 });
 
 async function toOtpStep() {
@@ -71,7 +73,7 @@ async function toPinStep() {
   });
   fireEvent.changeText(await s.findByPlaceholderText('Enter your full name'), 'Ali Raza');
   fireEvent.press(s.getByText('Continue to PIN'));
-  await waitFor(() => expect(auth.register).toHaveBeenCalledWith('03451234567', '482193', 'Ali Raza', undefined));
+  await waitFor(() => expect(auth.register).toHaveBeenCalledWith('03451234567', '482193', 'Ali Raza', undefined, undefined, 'pass-1'));
   return s;
 }
 
@@ -103,19 +105,40 @@ describe('RegisterScreen', () => {
     const s = await toPinStep();
     fireEvent.changeText(await s.findByTestId('pin'), '4826');
     fireEvent.changeText(await s.findByTestId('pin'), '4827');
-    expect(Toast.show).toHaveBeenCalledWith(expect.objectContaining({ text1: 'PINs do not match. Please try again.' }));
+    expect(await s.findByText('PINs do not match. Please try again.')).toBeTruthy();
     expect(auth.setPin).not.toHaveBeenCalled();
   });
 
-  it('an easy PIN refused by the server shows why and asks again (B33)', async () => {
-    auth.setPin.mockRejectedValue(new Error('This PIN is too easy to guess (like 1234, 0000 or 1111). Please choose a different 4-digit PIN.'));
+  it('an easy PIN is refused at the first entry, before it is typed twice (B33)', async () => {
     const s = await toPinStep();
     fireEvent.changeText(await s.findByTestId('pin'), '1234');
-    fireEvent.changeText(await s.findByTestId('pin'), '1234');
-    await waitFor(() =>
-      expect(Toast.show).toHaveBeenCalledWith(expect.objectContaining({ text1: expect.stringMatching(/too easy to guess/) }))
-    );
+    expect(await s.findByText(/too easy to guess/)).toBeTruthy();
+    expect(s.getByText('Choose your 4-digit PIN')).toBeTruthy();
+    expect(auth.setPin).not.toHaveBeenCalled();
+  });
+
+  it('a PIN the server refuses shows why and asks again', async () => {
+    auth.setPin.mockRejectedValue(new Error('PIN is not available yet.'));
+    const s = await toPinStep();
+    fireEvent.changeText(await s.findByTestId('pin'), '4826');
+    fireEvent.changeText(await s.findByTestId('pin'), '4826');
+    expect(await s.findByText('PIN is not available yet.')).toBeTruthy();
     expect(finishAuthRedirect).not.toHaveBeenCalled();
+  });
+
+  it('a wrong code is refused on the code page — the name page does not open', async () => {
+    authService.checkOtpCode.mockRejectedValueOnce(new Error('Invalid OTP. Please try again.'));
+    const s = await toOtpStep();
+    await act(async () => {
+      fireEvent.changeText(s.UNSAFE_getAllByType(TextInput)[0], '000000');
+    });
+    expect(await s.findByText('Invalid OTP. Please try again.')).toBeTruthy();
+    expect(s.queryByPlaceholderText('Enter your full name')).toBeNull();
+    // and the right one, typed next, goes on
+    await act(async () => {
+      fireEvent.changeText(s.UNSAFE_getAllByType(TextInput)[0], '482193');
+    });
+    expect(await s.findByPlaceholderText('Enter your full name')).toBeTruthy();
   });
 
   it('an expired code at sign-up sends the customer back to the phone step', async () => {

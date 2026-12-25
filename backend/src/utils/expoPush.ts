@@ -11,6 +11,7 @@
 
 import { query } from '../config/database';
 import logger from './logger';
+import { captureMessage } from '../config/sentry';
 
 export const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 const CHUNK_SIZE = 100;
@@ -99,6 +100,7 @@ export async function sendExpoPushToUsers(userIds: string[], message: PushMessag
         tickets.forEach((ticket, i) => {
           if (ticket?.status === 'error') {
             if (ticket.details?.error === 'DeviceNotRegistered') invalid.push(batch[i].to);
+            else alertPushSetup(ticket.details?.error, ticket.message);
             logger.warn('Expo push ticket error', { error: ticket.details?.error, message: ticket.message });
           } else {
             sent += 1;
@@ -114,6 +116,20 @@ export async function sendExpoPushToUsers(userIds: string[], message: PushMessag
     logger.error('sendExpoPushToUsers failed', { error: (err as Error).message });
     return 0;
   }
+}
+
+/**
+ * Expo has no (or the wrong) Firebase key for the app: NO Android phone gets
+ * any notification until it is uploaded. That must not pass as a quiet warning.
+ */
+const SETUP_ERRORS = new Set(['InvalidCredentials', 'MismatchSenderId']);
+let lastSetupAlertAt = 0;
+function alertPushSetup(code: string | undefined, detail?: string): void {
+  if (!code || !SETUP_ERRORS.has(code) || Date.now() - lastSetupAlertAt < 60 * 60 * 1000) return;
+  lastSetupAlertAt = Date.now();
+  const message = `Phone notifications are not being delivered (${code}): the app's Firebase key is missing or wrong in Expo — see docs/PUSH_NOTIFICATIONS.md`;
+  logger.error(message, { detail });
+  captureMessage(message, 'error');
 }
 
 /** Remove tokens Expo reports as DeviceNotRegistered so we stop retrying them. */

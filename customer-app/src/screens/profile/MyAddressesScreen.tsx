@@ -1,5 +1,5 @@
 import { asCaughtError } from '@/lib/caughtError';
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,11 +7,13 @@ import {
   FlatList,
   TouchableOpacity,
   RefreshControl,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { MaterialIcons } from '@expo/vector-icons';
+import Toast from 'react-native-toast-message';
 import { ProfileStackParamList, Address } from '@app-types';
 import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
 import { Button, ErrorView, EmptyState } from '@components';
@@ -28,7 +30,10 @@ export const MyAddressesScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadAddresses = useCallback(async () => {
+  const loadedOnce = useRef(false);
+
+  /** quiet = keep the list on screen when this refresh fails. */
+  const loadAddresses = useCallback(async (quiet = false) => {
     try {
       setError(null);
       const response = await addressService.getAddresses();
@@ -40,10 +45,11 @@ export const MyAddressesScreen: React.FC = () => {
             )
           : response.data ?? [];
         setAddresses(list);
+        loadedOnce.current = true;
       }
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      setError(err.message || 'Failed to load addresses');
+      if (!quiet) setError(err.message || 'Failed to load addresses');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -56,6 +62,13 @@ export const MyAddressesScreen: React.FC = () => {
     loadAddresses();
   }, [loadAddresses, selectedCity?.id]);
 
+  // Back from "Add address": the new one is in the list without pulling down.
+  useFocusEffect(
+    useCallback(() => {
+      if (loadedOnce.current) void loadAddresses(true);
+    }, [loadAddresses])
+  );
+
   const onRefresh = () => {
     setRefreshing(true);
     loadAddresses();
@@ -64,19 +77,26 @@ export const MyAddressesScreen: React.FC = () => {
   const handleSetDefault = async (id: string) => {
     try {
       await addressService.setDefaultAddress(id);
-      loadAddresses();
-    } catch (error) {
-      console.error('Error setting default address:', error);
+      void loadAddresses(true);
+    } catch (errCaught: unknown) {
+      Toast.show({ type: 'error', text1: asCaughtError(errCaught).message || 'Could not change the default address' });
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const deleteAddress = async (id: string) => {
     try {
       await addressService.deleteAddress(id);
-      loadAddresses();
-    } catch (error) {
-      console.error('Error deleting address:', error);
+      void loadAddresses(true);
+    } catch (errCaught: unknown) {
+      Toast.show({ type: 'error', text1: asCaughtError(errCaught).message || 'Could not delete the address' });
     }
+  };
+
+  const handleDelete = (address: Address) => {
+    Alert.alert('Delete this address?', address.fullAddress, [
+      { text: 'Keep', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void deleteAddress(address.id) },
+    ]);
   };
 
   const renderAddress = ({ item }: { item: Address }) => {
@@ -123,7 +143,8 @@ export const MyAddressesScreen: React.FC = () => {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.actionButton}
-            onPress={() => handleDelete(item.id)}
+            onPress={() => handleDelete(item)}
+            accessibilityLabel="Delete address"
           >
             <MaterialIcons name="delete" size={20} color={COLORS.error} />
           </TouchableOpacity>
@@ -143,7 +164,7 @@ export const MyAddressesScreen: React.FC = () => {
   if (error && !loading) {
     return (
       <SafeAreaView style={styles.container}>
-        <ErrorView message={error} onRetry={loadAddresses} />
+        <ErrorView message={error} onRetry={() => void loadAddresses()} />
       </SafeAreaView>
     );
   }

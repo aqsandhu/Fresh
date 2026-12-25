@@ -3,15 +3,19 @@
 import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 
+const mockNavigateRoot = jest.fn();
+jest.mock('@/navigation/navigationUtils', () => ({ navigateRoot: (...a: unknown[]) => mockNavigateRoot(...a) }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
 jest.mock('@/utils/otpBypass', () => ({ noteServerOtpMode: () => undefined, isBuildTimeOtpBypass: () => false, isOtpBypassEnabled: () => false, otpBypassHint: () => '' }));
 jest.mock('@/lib/phoneStorage', () => ({
-  getLastPhone: async () => null,
+  getLastPhone: jest.fn(async () => null),
+  isPinPhone: jest.fn(async () => false),
+  rememberPinPhone: jest.fn(async () => undefined),
   maskPhone: (p: string) => p,
   setLastPhone: jest.fn(async () => undefined),
 }));
 jest.mock('@/lib/phoneAutoFill', () => ({ getDevicePhoneNumber: async () => null, startSmsOtpListener: () => () => undefined }));
-jest.mock('@services/auth.service', () => ({ __esModule: true, authService: { pinStatus: jest.fn() } }));
+jest.mock('@services/auth.service', () => ({ __esModule: true, authService: { pinStatus: jest.fn(), checkOtpCode: jest.fn() } }));
 jest.mock('@store', () => {
   const auth = { sendOtp: jest.fn(), verifyWithPin: jest.fn(), verifyOTP: jest.fn(), register: jest.fn(), setPin: jest.fn() };
   return { __esModule: true, useAuthStore: () => auth, __auth: auth };
@@ -38,6 +42,7 @@ beforeEach(() => {
   auth.verifyOTP.mockResolvedValue(undefined);
   auth.register.mockResolvedValue(undefined);
   auth.setPin.mockResolvedValue(undefined);
+  authService.checkOtpCode.mockResolvedValue('pass-1');
 });
 
 describe('CheckoutAuthPanel', () => {
@@ -74,12 +79,55 @@ describe('CheckoutAuthPanel', () => {
     fireEvent.changeText(await s.findByPlaceholderText('Enter your name'), 'Ali Raza');
     fireEvent.changeText(s.getByPlaceholderText('••••'), '1234');
     fireEvent.press(s.getByText('Create account & continue'));
-    expect(Toast.show).toHaveBeenCalledWith(expect.objectContaining({ text1: expect.stringMatching(/too easy to guess/) }));
+    expect(s.getByText(/too easy to guess/)).toBeTruthy();
     expect(auth.register).not.toHaveBeenCalled();
 
     fireEvent.changeText(s.getByPlaceholderText('••••'), '4826');
     fireEvent.press(s.getByText('Create account & continue'));
-    await waitFor(() => expect(auth.register).toHaveBeenCalledWith('03451234567', '482193', 'Ali Raza'));
+    await waitFor(() => expect(auth.register).toHaveBeenCalledWith('03451234567', '482193', 'Ali Raza', undefined, undefined, 'pass-1'));
     await waitFor(() => expect(auth.setPin).toHaveBeenCalledWith('4826'));
+  });
+
+  it('a wrong code stays on the code step with the reason', async () => {
+    authService.checkOtpCode.mockRejectedValue(new Error('Invalid OTP. Please try again.'));
+    const s = render(<CheckoutAuthPanel />);
+    await enterPhone(s, { exists: false });
+    fireEvent.changeText(await s.findByPlaceholderText('••••••'), '000000');
+    await flush();
+    expect(s.getByText('Invalid OTP. Please try again.')).toBeTruthy();
+    expect(s.queryByPlaceholderText('Enter your name')).toBeNull();
+  });
+
+  it('back on the same phone: the PIN at once, and the "Sign in" button works', async () => {
+    const storage = require('@/lib/phoneStorage');
+    storage.getLastPhone.mockResolvedValueOnce('03451234567');
+    storage.isPinPhone.mockResolvedValueOnce(true);
+    auth.verifyWithPin.mockRejectedValueOnce(new Error('We could not check your PIN right now.'));
+    const s = render(<CheckoutAuthPanel />);
+    fireEvent.changeText(await s.findByPlaceholderText('••••'), '4826');
+    await flush();
+    expect(s.getByText('We could not check your PIN right now.')).toBeTruthy();
+    expect(authService.pinStatus).not.toHaveBeenCalled();
+  });
+
+  it('"Forgot PIN" leads to the code and a new PIN, over the checkout', async () => {
+    const s = render(<CheckoutAuthPanel />);
+    await enterPhone(s, { exists: true, hasPin: true });
+    auth.sendOtp.mockResolvedValueOnce({ channel: 'whatsapp' });
+    fireEvent.press(await s.findByText(/Forgot PIN/));
+    await waitFor(() =>
+      expect(mockNavigateRoot).toHaveBeenCalledWith('Auth', {
+        screen: 'OTP',
+        params: expect.objectContaining({ purpose: 'resetPin', channel: 'whatsapp' }),
+      })
+    );
+  });
+
+  it('"Forgot PIN" that cannot send a code says so (it did nothing before)', async () => {
+    const s = render(<CheckoutAuthPanel />);
+    await enterPhone(s, { exists: true, hasPin: true });
+    auth.sendOtp.mockRejectedValueOnce(new Error('Please wait a moment before requesting another code.'));
+    fireEvent.press(await s.findByText(/Forgot PIN/));
+    expect(await s.findByText('Please wait a moment before requesting another code.')).toBeTruthy();
   });
 });

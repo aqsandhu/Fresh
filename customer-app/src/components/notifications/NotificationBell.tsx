@@ -12,6 +12,7 @@ import {
 import { MaterialIcons } from '@expo/vector-icons';
 import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
 import { useNotificationStore, useCartUiStore } from '@store';
+import { openNotification } from '@/lib/openNotification';
 import { navigationRef, navigateRoot } from '@/navigation/navigationUtils';
 
 function formatWhen(iso: string): string {
@@ -45,22 +46,9 @@ export const NotificationBell: React.FC = () => {
     if (open) loadNotifications();
   }, [open, loadNotifications]);
 
-  const openTracking = (n: (typeof notifications)[number]) => {
+  const openRow = (n: (typeof notifications)[number]) => {
     markAsRead(n.id);
-    setOpen(false);
-    const orderId = (n.data?.orderId || n.data?.order_id) as string | undefined;
-    if (!navigationRef.isReady()) return;
-    if (orderId) {
-      navigateRoot('Main', {
-        screen: 'Orders',
-        params: { screen: 'TrackOrder', params: { orderId } },
-      });
-    } else {
-      navigateRoot('Main', {
-        screen: 'Orders',
-        params: { screen: 'OrdersList' },
-      });
-    }
+    if (navigationRef.isReady() && openNotification(n)) setOpen(false);
   };
 
   const viewAllOrders = () => {
@@ -121,7 +109,7 @@ export const NotificationBell: React.FC = () => {
                   <TouchableOpacity
                     key={n.id}
                     style={[styles.row, !n.isRead && styles.rowUnread]}
-                    onPress={() => openTracking(n)}
+                    onPress={() => openRow(n)}
                     activeOpacity={0.7}
                   >
                     <View style={styles.rowIcon}>

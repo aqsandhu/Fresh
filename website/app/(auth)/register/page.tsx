@@ -20,6 +20,7 @@ import Button from '@/components/ui/Button'
 import BrandLogo from '@/components/ui/BrandLogo'
 import Input from '@/components/ui/Input'
 import PinInput from '@/components/auth/PinInput'
+import FormError from '@/components/auth/FormError'
 import AutoHeight from '@/components/ui/AutoHeight'
 import { useAuthStore } from '@/store/cartStore'
 import { authApi } from '@/lib/api'
@@ -40,7 +41,7 @@ const phoneSchema = z.object({
 })
 
 const profileSchema = z.object({
-  full_name: z.string().min(2, 'Name must be at least 2 characters').max(100),
+  full_name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
   email: z.string().email('Enter a valid email').optional().or(z.literal('')),
 })
 
@@ -57,6 +58,9 @@ export default function RegisterPage() {
   const [normalizedPhone, setNormalizedPhone] = useState('')
   const [firebaseIdToken, setFirebaseIdToken] = useState('')
   const [verifiedOtpCode, setVerifiedOtpCode] = useState('')
+  const [verificationToken, setVerificationToken] = useState<string | undefined>(undefined)
+  // Shown under the boxes until the next try (never a pop-up that disappears).
+  const [formError, setFormError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [otp, setOtp] = useState(['', '', '', '', '', ''])
   const [resendTimer, setResendTimer] = useState(0)
@@ -108,6 +112,7 @@ export default function RegisterPage() {
   // ── Send OTP ──────────────────────────────────────────────────────────
   const sendOtp = useCallback(async (phoneNumber: string, channel?: 'whatsapp' | 'sms') => {
     setIsLoading(true)
+    setFormError('')
     try {
       const res = await authApi.sendOtp(phoneNumber, channel)
       const data = res.data
@@ -155,8 +160,7 @@ export default function RegisterPage() {
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
       const backendMsg = err?.response?.data?.message
-      const msg = backendMsg || firebaseErrorMessage(err, 'Failed to send OTP. Please try again.')
-      toast.error(msg, { duration: 8000 })
+      setFormError(backendMsg || firebaseErrorMessage(err, 'Failed to send OTP. Please try again.'))
       console.error('[OTP send error]', err)
       recaptchaVerifierRef.current?.clear()
       recaptchaVerifierRef.current = null
@@ -185,26 +189,19 @@ export default function RegisterPage() {
     const codeEntry = isCodeEntryMode(otpMode)
     if (!codeEntry && !confirmationResultRef.current) return
     setIsLoading(true)
+    setFormError('')
     try {
-      if (otpMode === 'bypass') {
-        if (!isValidOtpBypassCode(code)) {
-          toast.error('Invalid OTP. Please try again.')
-          setOtp(['', '', '', '', '', ''])
-          setTimeout(() => document.getElementById('rotp-0')?.focus(), 100)
-          return
+      if (codeEntry) {
+        // The server checks the code NOW: a wrong one is refused on this page
+        // and never leads on to the name.
+        const pass = await authApi.checkOtpCode(normalizedPhone || phone, code, 'register')
+        if (pass === undefined && otpMode === 'bypass' && !isValidOtpBypassCode(code)) {
+          throw new Error('Wrong code. Please check it and try again.')
         }
+        setVerificationToken(pass)
         setVerifiedOtpCode(code)
         setStep('profile')
         toast.success('Phone verified! Now set up your profile.')
-        return
-      }
-
-      if (otpMode === 'backend') {
-        // Real backend-sent code — the server validates it at verify-register.
-        // Advance now; that call rejects a wrong code and bounces us back.
-        setVerifiedOtpCode(code)
-        setStep('profile')
-        toast.success('Enter your details to finish.')
         return
       }
 
@@ -216,8 +213,9 @@ export default function RegisterPage() {
       toast.success('Phone verified! Now set up your profile.')
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      const msg = firebaseErrorMessage(err, 'Invalid OTP. Please try again.')
-      toast.error(msg, { duration: 8000 })
+      setFormError(
+        err?.response?.data?.message || firebaseErrorMessage(err, 'Wrong code. Please check it and try again.')
+      )
       // eslint-disable-next-line no-console
       console.error('[OTP verify error]', err)
       setOtp(['', '', '', '', '', ''])
@@ -225,7 +223,7 @@ export default function RegisterPage() {
     } finally {
       setIsLoading(false)
     }
-  }, [otpMode])
+  }, [otpMode, normalizedPhone, phone])
 
   // ── Complete Registration ─────────────────────────────────────────────
   // Two-stage: verify-register stores the user + tokens (so the next call
@@ -233,13 +231,15 @@ export default function RegisterPage() {
   // skip PIN — it's the primary login factor going forward.
   const onProfileSubmit = async (data: ProfileForm) => {
     setIsLoading(true)
+    setFormError('')
     try {
       const res = isCodeEntryMode(otpMode)
         ? await authApi.verifyRegisterWithCode({
             phone: normalizedPhone,
             code: verifiedOtpCode,
-            full_name: data.full_name,
+            full_name: data.full_name.trim(),
             email: data.email || undefined,
+            ...(verificationToken ? { verificationToken } : {}),
           })
         : await authApi.verifyRegister({
             idToken: firebaseIdToken,
@@ -269,14 +269,14 @@ export default function RegisterPage() {
       const err = asCaughtError(errCaught);
       const status: number | undefined = err?.response?.status
       const msg: string = err?.response?.data?.message || 'Registration failed. Please try again.'
-      toast.error(msg)
+      setFormError(msg)
       if (msg.includes('expired') || msg.includes('not found')) {
         setStep('phone')
       } else if (status === 401 || (status === 400 && /otp|code/i.test(msg))) {
-        // Backend-OTP mode validates the code only here: a wrong code must
-        // send the user back to the code step instead of leaving them stuck
-        // re-submitting the same bad code from the Name step.
+        // The pass ran out (or an older server checks the code only here):
+        // back to the code step, with the reason.
         setVerifiedOtpCode('')
+        setVerificationToken(undefined)
         setOtp(['', '', '', '', '', ''])
         setStep('otp')
         setTimeout(() => document.getElementById('rotp-0')?.focus(), 100)
@@ -291,10 +291,11 @@ export default function RegisterPage() {
   // The user is already authenticated by this point (verifyRegister set
   // tokens), so the call goes through the standard auth interceptor.
   const handlePinFirstEntry = (entered: string) => {
+    setFormError('')
     // The server refuses an easy PIN (B33) — say so now, not after the
     // customer has typed it twice.
     if (isWeakPin(entered)) {
-      toast.error(WEAK_PIN_MESSAGE)
+      setFormError(WEAK_PIN_MESSAGE)
       setPin('')
       return
     }
@@ -305,13 +306,14 @@ export default function RegisterPage() {
 
   const handlePinConfirm = async (confirmed: string) => {
     if (confirmed !== pin) {
-      toast.error('PINs do not match. Please try again.')
+      setFormError('The two PINs are not the same. Choose your PIN again.')
       setPin('')
       setPinConfirm('')
       setPinStage('create')
       return
     }
     setIsLoading(true)
+    setFormError('')
     try {
       await authApi.setPin(confirmed)
       toast.success('PIN set! You can use it next time you log in.')
@@ -319,8 +321,7 @@ export default function RegisterPage() {
       router.push(redirectTo)
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      const msg = err?.response?.data?.message || 'Failed to save PIN. Please try again.'
-      toast.error(msg)
+      setFormError(err?.response?.data?.message || 'Your PIN could not be saved. Please try again.')
       setPin('')
       setPinConfirm('')
       setPinStage('create')
@@ -426,6 +427,7 @@ export default function RegisterPage() {
                     {...phoneForm.register('phone')}
                     error={phoneForm.formState.errors.phone?.message}
                   />
+                  <FormError message={formError} />
 
                   <Button type="submit" fullWidth isLoading={isLoading} size="lg">
                     Send Verification Code
@@ -463,13 +465,16 @@ export default function RegisterPage() {
                         autoComplete={index === 0 ? 'one-time-code' : 'off'}
                         autoFocus={index === 0}
                         className="flex-1 min-w-0 max-w-[3rem] w-10 h-12 sm:w-12 sm:h-14 text-center text-lg sm:text-xl font-bold border-2 border-gray-200 rounded-lg sm:rounded-xl focus:border-primary-500 focus:ring-2 focus:ring-primary-100 outline-none transition-all bg-gray-50 focus:bg-white"
+                        disabled={isLoading}
                       />
                     ))}
                   </div>
+                  <FormError message={formError} />
 
                   <Button
                     onClick={() => verifyOtp(otp.join(''))}
                     fullWidth
+                    isLoading={isLoading}
                     disabled={otp.some((d) => !d)}
                     size="lg"
                   >
@@ -505,7 +510,7 @@ export default function RegisterPage() {
                   </div>
 
                   <button
-                    onClick={() => { setStep('phone'); setOtp(['', '', '', '', '', '']) }}
+                    onClick={() => { setStep('phone'); setFormError(''); setOtp(['', '', '', '', '', '']) }}
                     className="flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 mx-auto transition-colors"
                   >
                     <ArrowLeft className="w-4 h-4" />
@@ -538,6 +543,7 @@ export default function RegisterPage() {
                     {...profileForm.register('email')}
                     error={profileForm.formState.errors.email?.message}
                   />
+                  <FormError message={formError} />
 
                   <Button type="submit" fullWidth isLoading={isLoading} size="lg">
                     Continue to PIN
@@ -574,6 +580,9 @@ export default function RegisterPage() {
                   onComplete={pinStage === 'create' ? handlePinFirstEntry : handlePinConfirm}
                   disabled={isLoading}
                 />
+                <div className="mt-4">
+                  <FormError message={formError} />
+                </div>
                 {isLoading && (
                   <p className="text-center text-sm text-gray-500 mt-4">Saving PIN…</p>
                 )}

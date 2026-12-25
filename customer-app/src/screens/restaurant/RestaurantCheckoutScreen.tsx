@@ -1,6 +1,6 @@
 import { asCaughtError } from '@/lib/caughtError';
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, TextInput, StyleSheet, TouchableOpacity, Image, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, TextInput, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -14,7 +14,7 @@ import { getRestaurantInfo, restaurantApi, money, round2, type RestaurantInfo, t
 import { useRestaurantCart } from '@store/restaurantCartStore';
 import { getAccuratePosition } from '@/lib/geolocation';
 import { DEFAULT_MAP_LAT, DEFAULT_MAP_LNG } from '@/lib/googleMaps';
-import { pickDoorPhotoFromLibrary } from '@/lib/pickDoorPhoto';
+import { DoorPhotoField } from '@components/address/DoorPhotoField';
 import { getSlotAvailability } from '@/lib/timeSlots';
 import { pktDateString, pktWallClock } from '@/lib/businessDate';
 import { placeOrderOnce } from '@freshbazar/shared-types';
@@ -131,12 +131,10 @@ export const RestaurantCheckoutScreen: React.FC = () => {
     }
   };
 
-  const pickImage = async () => {
-    const picked = await pickDoorPhotoFromLibrary();
-    if (!picked) return;
+  const uploadPhoto = async (uri: string) => {
     setUploadingImg(true);
     try {
-      const { front_image_url } = await restaurantApi.uploadFrontImage(picked.uri);
+      const { front_image_url } = await restaurantApi.uploadFrontImage(uri);
       setFrontImageUrl(front_image_url);
       Toast.show({ type: 'success', text1: 'Storefront photo updated' });
     } catch (eCaught: unknown) {
@@ -262,20 +260,16 @@ export const RestaurantCheckoutScreen: React.FC = () => {
             />
           )}
 
-          <Text style={styles.photoLabel}>Storefront photo (helps the rider find you)</Text>
-          {frontImageUrl ? (
-            <View>
-              <Image source={{ uri: frontImageUrl }} style={styles.photo} />
-              <TouchableOpacity onPress={pickImage} disabled={uploadingImg}>
-                <Text style={styles.photoChange}>{uploadingImg ? 'Uploading…' : 'Change photo'}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <TouchableOpacity style={styles.photoAdd} onPress={pickImage} disabled={uploadingImg}>
-              {uploadingImg ? <ActivityIndicator size="small" color={COLORS.gray500} /> : <MaterialIcons name="photo-camera" size={18} color={COLORS.gray500} />}
-              <Text style={styles.photoAddText}>{uploadingImg ? 'Uploading…' : 'Add photo'}</Text>
-            </TouchableOpacity>
-          )}
+          <View style={styles.photoField}>
+            <DoorPhotoField
+              label="Storefront photo (helps the rider find you)"
+              value={frontImageUrl}
+              onChange={(uri) => {
+                if (uri && !uploadingImg) void uploadPhoto(uri);
+              }}
+            />
+            {uploadingImg && <Text style={styles.photoUploading}>Uploading…</Text>}
+          </View>
         </Section>
 
         {/* Delivery time */}
@@ -413,11 +407,8 @@ const styles = StyleSheet.create({
   coordsText: { flex: 1, minWidth: 160, fontSize: 12, color: COLORS.gray600 },
   pinActionText: { fontSize: 12, color: COLORS.primary, fontWeight: '700' },
   clearPinText: { fontSize: 12, color: COLORS.error, fontWeight: '700' },
-  photoLabel: { fontSize: 13, fontWeight: '600', color: COLORS.gray700, marginTop: SPACING.md, marginBottom: 6 },
-  photo: { width: 110, height: 110, borderRadius: BORDER_RADIUS.sm, backgroundColor: COLORS.gray100 },
-  photoChange: { color: COLORS.primary, fontSize: 13, fontWeight: '600', marginTop: 6 },
-  photoAdd: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderStyle: 'dashed', borderColor: COLORS.gray300, borderRadius: BORDER_RADIUS.sm, padding: SPACING.sm, alignSelf: 'flex-start' },
-  photoAddText: { fontSize: 13, color: COLORS.gray600 },
+  photoField: { marginTop: SPACING.md },
+  photoUploading: { fontSize: 13, color: COLORS.gray600, marginTop: SPACING.xs },
   urgentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 2, borderColor: COLORS.gray200, borderRadius: BORDER_RADIUS.sm, padding: SPACING.sm, marginBottom: SPACING.sm },
   urgentRowActive: { borderColor: COLORS.warning || '#f59e0b', backgroundColor: '#fffbeb' },
   urgentText: { fontSize: 14, fontWeight: '600', color: COLORS.gray900 },

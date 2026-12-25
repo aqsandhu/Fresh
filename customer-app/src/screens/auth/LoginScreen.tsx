@@ -20,9 +20,10 @@ import { finishAuthRedirect } from '@utils/authRedirect';
 import { Button, Input, LoadingOverlay } from '@components';
 import AuthShell from '@components/auth/AuthShell';
 import PinInput from '@components/auth/PinInput';
+import { FormError } from '@components/auth/FormError';
 import { useAuthStore } from '@store';
 import { authService } from '@services/auth.service';
-import { clearLastPhone, getLastPhone, maskPhone, setLastPhone } from '@/lib/phoneStorage';
+import { clearLastPhone, getLastPhone, isPinPhone, maskPhone, rememberPinPhone } from '@/lib/phoneStorage';
 import { getDevicePhoneNumber } from '@/lib/phoneAutoFill';
 import Toast from 'react-native-toast-message';
 import { isWeakPin, WEAK_PIN_MESSAGE } from '@/lib/pinStrength';
@@ -45,6 +46,9 @@ export const LoginScreen: React.FC = () => {
   const [newPin, setNewPin] = useState('');
   const [newPinConfirm, setNewPinConfirm] = useState('');
   const [resetCode, setResetCode] = useState(route.params?.resetCode ?? '');
+  const [verificationToken, setVerificationToken] = useState(route.params?.verificationToken);
+  /** Why the last PIN was refused — stays until the next try. */
+  const [pinError, setPinError] = useState('');
   const [bootstrapping, setBootstrapping] = useState(true);
   const phoneHintShown = useRef(false);
 
@@ -54,6 +58,7 @@ export const LoginScreen: React.FC = () => {
     if (route.params?.initialStep === 'newPin' && route.params.resetCode) {
       setStep('newPin');
       setResetCode(route.params.resetCode);
+      setVerificationToken(route.params.verificationToken);
       if (route.params.phone) setPhone(route.params.phone);
       setBootstrapping(false);
       return;
@@ -66,29 +71,33 @@ export const LoginScreen: React.FC = () => {
       return;
     }
 
-    if (route.params?.phone) {
-      setPhone(route.params.phone);
-      setBootstrapping(false);
-      return;
-    }
-
     let cancelled = false;
     (async () => {
-      const saved = await getLastPhone();
-      if (!saved) {
+      // A number handed over by another screen ("already registered"), else the
+      // one that last signed in on this phone.
+      const known = route.params?.phone ?? (await getLastPhone());
+      if (cancelled) return;
+      if (!known) {
+        setBootstrapping(false);
+        return;
+      }
+      setPhone(known);
+      // Signed in here with a PIN before → straight to the PIN, no waiting.
+      if (await isPinPhone(known)) {
+        if (cancelled) return;
+        setStep('pin');
         setBootstrapping(false);
         return;
       }
       try {
-        const status = await authService.pinStatus(saved);
+        const status = await authService.pinStatus(known);
         if (cancelled) return;
         if (status.success && status.data?.exists && status.data?.hasPin) {
-          setPhone(saved);
           setUserName(status.data.fullName || null);
           setStep('pin');
         }
       } catch {
-        /* fall through */
+        /* the number is filled in; "Continue" asks again and shows the reason */
       } finally {
         if (!cancelled) setBootstrapping(false);
       }
@@ -96,7 +105,13 @@ export const LoginScreen: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [route.params?.another, route.params?.initialStep, route.params?.phone, route.params?.resetCode]);
+  }, [
+    route.params?.another,
+    route.params?.initialStep,
+    route.params?.phone,
+    route.params?.resetCode,
+    route.params?.verificationToken,
+  ]);
 
   // Android: offer the SIM number via Google's Phone Number Hint sheet the
   // first time the empty phone step shows — one tap fills the field. No-op on
@@ -144,6 +159,7 @@ export const LoginScreen: React.FC = () => {
 
       if (status.data.hasPin) {
         setPin('');
+        setPinError('');
         setStep('pin');
       } else {
         const result = await sendOtp(phone);
@@ -163,14 +179,15 @@ export const LoginScreen: React.FC = () => {
 
   const verifyPinHandler = async (entered: string) => {
     if (entered.length !== 4) return;
+    setPinError('');
     try {
       await verifyWithPin(phone, entered);
-      await setLastPhone(phone);
+      await rememberPinPhone(phone);
       Toast.show({ type: 'success', text1: 'Login successful!' });
       finishLogin();
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err.message || 'Invalid PIN' });
+      setPinError(err.message || 'Wrong PIN. Please try again.');
       setPin('');
     }
   };
@@ -180,6 +197,7 @@ export const LoginScreen: React.FC = () => {
     setStep('phone');
     setPhone('');
     setPin('');
+    setPinError('');
     setUserName(null);
   };
 
@@ -196,36 +214,37 @@ export const LoginScreen: React.FC = () => {
       });
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err.message || 'Failed to send OTP' });
+      setPinError(err.message || 'Could not send the code. Please try again.');
     }
   };
 
   const handleNewPinSubmit = async () => {
     if (newPin.length !== 4 || newPinConfirm.length !== 4) {
-      Toast.show({ type: 'error', text1: 'Please enter and confirm your 4-digit PIN.' });
+      setPinError('Please enter and confirm your 4-digit PIN.');
       return;
     }
     if (newPin !== newPinConfirm) {
-      Toast.show({ type: 'error', text1: 'PINs do not match. Please try again.' });
+      setPinError('PINs do not match. Please try again.');
       setNewPin('');
       setNewPinConfirm('');
       return;
     }
     if (isWeakPin(newPin)) {
-      Toast.show({ type: 'error', text1: WEAK_PIN_MESSAGE }); // B33 — before the code is used
+      setPinError(WEAK_PIN_MESSAGE); // B33 — before the code is used
       setNewPin('');
       setNewPinConfirm('');
       return;
     }
     if (!resetCode) {
-      Toast.show({ type: 'error', text1: 'Verification expired. Please request OTP again.' });
+      setPinError('Your verification has expired. Tap "Forgot PIN" to get a new code.');
       setStep('pin');
       return;
     }
 
+    setPinError('');
     try {
-      await resetPinAndLogin(phone, resetCode, newPin);
-      await setLastPhone(phone);
+      await resetPinAndLogin(phone, resetCode, newPin, verificationToken);
+      await rememberPinPhone(phone);
       Toast.show({ type: 'success', text1: 'PIN updated. You are now logged in.' });
       setNewPin('');
       setNewPinConfirm('');
@@ -233,9 +252,11 @@ export const LoginScreen: React.FC = () => {
       finishLogin();
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err.message || 'Failed to reset PIN. Please try again.' });
+      setPinError(err.message || 'Failed to reset PIN. Please try again.');
       setNewPin('');
       setNewPinConfirm('');
+      // The code / pass is used up or too old: only a new code helps.
+      if (err.statusCode === 401) setStep('pin');
     }
   };
 
@@ -343,9 +364,17 @@ export const LoginScreen: React.FC = () => {
 
             {step === 'pin' && (
               <View style={styles.form}>
-                <PinInput value={pin} onChange={setPin} onComplete={verifyPinHandler} autoFocus />
+                <PinInput
+                  value={pin}
+                  onChange={setPin}
+                  onComplete={verifyPinHandler}
+                  disabled={isLoading}
+                  hasError={!!pinError && pin === ''}
+                  autoFocus
+                />
+                <FormError message={pinError} />
                 <TouchableOpacity onPress={handleForgotPin} style={styles.linkBtn}>
-                  <Text style={styles.linkText}>Forgot PIN? Sign in with OTP</Text>
+                  <Text style={styles.linkText}>Forgot PIN? Set a new one with a code</Text>
                 </TouchableOpacity>
                 <Button
                   title="Login with another number"
@@ -360,9 +389,16 @@ export const LoginScreen: React.FC = () => {
             {step === 'newPin' && (
               <View style={styles.form}>
                 <Text style={styles.pinLabel}>New PIN</Text>
-                <PinInput value={newPin} onChange={setNewPin} disabled={isLoading} autoFocus />
+                <PinInput label="New PIN" value={newPin} onChange={setNewPin} disabled={isLoading} autoFocus />
                 <Text style={[styles.pinLabel, styles.pinLabelSpaced]}>Confirm PIN</Text>
-                <PinInput value={newPinConfirm} onChange={setNewPinConfirm} disabled={isLoading} />
+                <PinInput
+                  label="Confirm PIN"
+                  value={newPinConfirm}
+                  onChange={setNewPinConfirm}
+                  disabled={isLoading}
+                  autoFocus={false}
+                />
+                <FormError message={pinError} />
                 <Button
                   title="Save PIN & Continue"
                   onPress={handleNewPinSubmit}

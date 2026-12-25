@@ -33,6 +33,7 @@ import { RecaptchaVerifier, signInWithPhoneNumber, ConfirmationResult } from 'fi
 import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
 import PinInput from '@/components/auth/PinInput'
+import FormError from '@/components/auth/FormError'
 import AutoHeight from '@/components/ui/AutoHeight'
 import GuidanceTips from '@/components/guidance/GuidanceTips'
 import { LOGIN_TIPS, SIGNUP_TIPS } from '@/lib/guidanceTipsContent'
@@ -41,7 +42,7 @@ import { authApi } from '@/lib/api'
 import { getFirebaseAuth } from '@/lib/firebase'
 import { firebaseErrorMessage } from '@/lib/firebase-errors'
 import { isOtpBypassEnabled, isValidOtpBypassCode, otpBypassHint, resolveOtpMode, isCodeEntryMode, type OtpMode } from '@/lib/otpBypass'
-import { getLastPhone, maskPhone, setLastPhone } from '@/lib/phoneStorage'
+import { clearLastPhone, getLastPhone, maskPhone, setLastPhone } from '@/lib/phoneStorage'
 import { sanitizeRedirect } from '@/lib/utils'
 import { isWeakPin, WEAK_PIN_MESSAGE } from '@/lib/pinStrength'
 import { pinSignInErrorMessage } from '@/lib/signInError'
@@ -61,6 +62,8 @@ export default function CheckoutAuthPanel() {
   const [normalizedPhone, setNormalizedPhone] = useState('')
   const [userName, setUserName] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
+  // Shown under the boxes until the next try (never a pop-up that disappears).
+  const [formError, setFormError] = useState('')
 
   // OTP state. `otpPurpose` decides what happens once the code is verified:
   //   'login'    → existing user without a PIN → sign straight in
@@ -81,6 +84,7 @@ export default function CheckoutAuthPanel() {
   const confirmationResultRef = useRef<ConfirmationResult | null>(null)
   const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null)
   const verifiedOtpCodeRef = useRef<string>('')
+  const verificationTokenRef = useRef<string | undefined>(undefined)
   const firebaseIdTokenRef = useRef<string>('')
 
   // Resend countdown.
@@ -97,10 +101,25 @@ export default function CheckoutAuthPanel() {
     }
   }, [])
 
-  // Returning visitor: pre-fill the last phone so they only type a PIN.
+  // Returning visitor: straight to the PIN of the number last used here. Only
+  // its last digits show, so a shared computer does not give the number away.
   useEffect(() => {
     const saved = getLastPhone()
-    if (saved) setPhone(saved)
+    if (!saved) return
+    let cancelled = false
+    authApi
+      .pinStatus(saved)
+      .then((status) => {
+        if (cancelled || !status.exists || !status.hasPin) return
+        setPhone(saved)
+        setNormalizedPhone(saved)
+        setUserName(status.fullName || null)
+        setStep((current) => (current === 'phone' ? 'pin' : current))
+      })
+      .catch(() => undefined) // no answer: the customer types the number
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   // Sanitize ?redirect= exactly like the login/register pages do — only
@@ -125,6 +144,7 @@ export default function CheckoutAuthPanel() {
     channel?: 'whatsapp' | 'sms'
   ) => {
     setIsLoading(true)
+    setFormError('')
     try {
       const res = await authApi.sendOtp(phoneNumber, channel)
       const data = res.data
@@ -166,8 +186,7 @@ export default function CheckoutAuthPanel() {
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
       const backendMsg = err?.response?.data?.message
-      const msg = backendMsg || firebaseErrorMessage(err, 'Failed to send OTP. Please try again.')
-      toast.error(msg, { duration: 8000 })
+      setFormError(backendMsg || firebaseErrorMessage(err, 'Failed to send OTP. Please try again.'))
       // eslint-disable-next-line no-console
       console.error('[Checkout OTP send error]', err)
       recaptchaVerifierRef.current?.clear()
@@ -186,6 +205,7 @@ export default function CheckoutAuthPanel() {
       return
     }
     setPhoneError('')
+    setFormError('')
     setIsLoading(true)
     try {
       const status = await authApi.pinStatus(value)
@@ -205,8 +225,7 @@ export default function CheckoutAuthPanel() {
       }
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      const msg = err?.response?.data?.message || 'Could not start sign-in. Please try again.'
-      toast.error(msg)
+      setFormError(err?.response?.data?.message || 'Could not start sign-in. Check your connection and try again.')
     } finally {
       setIsLoading(false)
     }
@@ -216,6 +235,7 @@ export default function CheckoutAuthPanel() {
   const verifyPin = async (entered: string) => {
     if (entered.length !== 4) return
     setIsLoading(true)
+    setFormError('')
     try {
       const res = await authApi.verifyPin(normalizedPhone || phone, entered)
       const { user, tokens } = res.data
@@ -231,8 +251,7 @@ export default function CheckoutAuthPanel() {
       if (redirectTo && redirectTo !== '/checkout') router.push(redirectTo)
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      const msg = pinSignInErrorMessage(err)
-      toast.error(msg)
+      setFormError(pinSignInErrorMessage(err))
       setPin('')
     } finally {
       setIsLoading(false)
@@ -245,20 +264,17 @@ export default function CheckoutAuthPanel() {
     const codeEntry = isCodeEntryMode(otpMode)
     if (!codeEntry && !confirmationResultRef.current) return
     setIsLoading(true)
+    setFormError('')
     try {
       if (otpPurpose === 'register') {
-        // New user: just capture the code here, then collect name + PIN. The
-        // account itself is created on the Register step (verify-register),
-        // which is where a backend-sent code is actually validated.
-        if (otpMode === 'bypass') {
-          if (!isValidOtpBypassCode(code)) {
-            toast.error('Invalid OTP. Please try again.')
-            setOtp(['', '', '', '', '', ''])
-            setTimeout(() => document.getElementById('cotp-0')?.focus(), 100)
-            return
+        // New user: the server checks the code NOW, so a wrong one is refused
+        // on this step and never leads on to the name and PIN.
+        if (codeEntry) {
+          const pass = await authApi.checkOtpCode(normalizedPhone || phone, code, 'register')
+          if (pass === undefined && otpMode === 'bypass' && !isValidOtpBypassCode(code)) {
+            throw new Error('Wrong code. Please check it and try again.')
           }
-          verifiedOtpCodeRef.current = code
-        } else if (otpMode === 'backend') {
+          verificationTokenRef.current = pass
           verifiedOtpCodeRef.current = code
         } else {
           const result = await confirmationResultRef.current!.confirm(code)
@@ -296,8 +312,7 @@ export default function CheckoutAuthPanel() {
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
       const backendMsg = err?.response?.data?.message
-      const msg = backendMsg || firebaseErrorMessage(err, 'Invalid OTP. Please try again.')
-      toast.error(msg, { duration: 8000 })
+      setFormError(backendMsg || firebaseErrorMessage(err, 'Wrong code. Please check it and try again.'))
       // eslint-disable-next-line no-console
       console.error('[Checkout OTP verify error]', err)
       setOtp(['', '', '', '', '', ''])
@@ -310,18 +325,19 @@ export default function CheckoutAuthPanel() {
   // ── Register (new user): name + ONE PIN, set in a single step ────────────
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault()
+    setFormError('')
     if (regName.trim().length < 2) {
-      toast.error('Please enter your name (at least 2 characters).')
+      setFormError('Please enter your name (at least 2 characters).')
       return
     }
     if (regPin.length !== 4) {
-      toast.error('Please choose a 4-digit PIN.')
+      setFormError('Please choose a 4-digit PIN.')
       return
     }
     // Before the account exists (B33): a refused PIN used to leave the new
     // account without one.
     if (isWeakPin(regPin)) {
-      toast.error(WEAK_PIN_MESSAGE)
+      setFormError(WEAK_PIN_MESSAGE)
       return
     }
     setIsLoading(true)
@@ -332,6 +348,7 @@ export default function CheckoutAuthPanel() {
             phone: normalizedPhone || phone,
             code: verifiedOtpCodeRef.current,
             full_name: regName.trim(),
+            ...(verificationTokenRef.current ? { verificationToken: verificationTokenRef.current } : {}),
           })
         : await authApi.verifyRegister({
             idToken: firebaseIdTokenRef.current,
@@ -355,12 +372,14 @@ export default function CheckoutAuthPanel() {
       const err = asCaughtError(errCaught);
       const status: number | undefined = err?.response?.status
       const msg = err?.response?.data?.message || 'Could not finish sign-up. Please try again.'
-      toast.error(msg)
+      setFormError(msg)
       if (typeof msg === 'string' && (msg.includes('expired') || msg.includes('not found'))) {
         setStep('phone')
       } else if (status === 401 || (status === 400 && /otp|code/i.test(String(msg)))) {
-        // Wrong code (backend-OTP mode) → back to the code step.
+        // The pass ran out, or an older server checks the code only here →
+        // back to the code step.
         verifiedOtpCodeRef.current = ''
+        verificationTokenRef.current = undefined
         setOtp(['', '', '', '', '', ''])
         setStep('otp')
       }
@@ -398,7 +417,12 @@ export default function CheckoutAuthPanel() {
   }
 
   const backToPhone = () => {
+    // "Another number": this device forgets the old one.
+    clearLastPhone()
     setStep('phone')
+    setPhone('')
+    setUserName(null)
+    setFormError('')
     setOtp(['', '', '', '', '', ''])
     setPin('')
     setOtpPurpose('login')
@@ -469,6 +493,7 @@ export default function CheckoutAuthPanel() {
               }}
               error={phoneError}
             />
+            <FormError message={formError} />
             <Button type="submit" fullWidth isLoading={isLoading} size="lg">
               Continue
               <ArrowRight className="w-5 h-5 ml-2" />
@@ -500,6 +525,7 @@ export default function CheckoutAuthPanel() {
               <span className="font-semibold text-gray-800">{maskPhone(normalizedPhone || phone)}</span>
             </p>
             <PinInput value={pin} onChange={setPin} onComplete={verifyPin} disabled={isLoading} />
+            <FormError message={formError} />
             {isLoading && (
               <div className="flex items-center justify-center gap-2 text-primary-600">
                 <Loader2 className="w-5 h-5 animate-spin" />
@@ -509,11 +535,17 @@ export default function CheckoutAuthPanel() {
             <div className="flex flex-col items-center gap-2">
               <button
                 type="button"
-                onClick={() => sendOtp(normalizedPhone || phone, 'login')}
+                // The full "forgot PIN" flow ends with a NEW PIN and comes back
+                // here. (A code alone signed in, but the forgotten PIN stayed.)
+                onClick={() =>
+                  router.push(
+                    `/login?phone=${encodeURIComponent(normalizedPhone || phone)}&forgot=1&redirect=${encodeURIComponent(redirectTo)}`
+                  )
+                }
                 disabled={isLoading}
                 className="text-sm text-primary-600 font-medium hover:text-primary-700 disabled:opacity-50"
               >
-                Forgot PIN? Sign in with OTP
+                Forgot PIN? Set a new one
               </button>
               <button
                 type="button"
@@ -570,6 +602,7 @@ export default function CheckoutAuthPanel() {
                 />
               ))}
             </div>
+            <FormError message={formError} />
 
             <Button
               onClick={() => verifyOtp(otp.join(''))}
@@ -655,6 +688,7 @@ export default function CheckoutAuthPanel() {
                 autoFocus={false}
               />
             </div>
+            <FormError message={formError} />
 
             <Button
               type="submit"

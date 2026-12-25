@@ -41,6 +41,10 @@ const MESSAGES: Record<string, string> = {
   'auth/network-request-failed':
     'Network error. Check your internet connection and try again.',
 
+  // === The call never reached our server ===
+  ERR_NETWORK: 'No internet connection. Check it and try again.',
+  ECONNABORTED: 'The connection is too slow right now. Please try again.',
+
   // === OTP verify ===
   'auth/invalid-verification-code':
     'OTP is incorrect. Check the SMS and try again.',

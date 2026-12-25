@@ -12,11 +12,14 @@ import {
 import { isBackendOtpEnabled } from '../config/otpProvider';
 import { verifyStoredOtp } from './otpStore.service';
 import { normalizePhoneNumber } from '../utils/validators';
+import { readVerificationPass, type VerificationPurpose } from './phoneVerification.service';
 
 export type PhoneAuthRequest = {
   idToken?: string;
   phone?: string;
   code?: string;
+  /** From /auth/verify-otp: the code was already checked on the code screen. */
+  verificationToken?: string;
 };
 
 function getFirebaseApp(): admin.app.App {
@@ -74,10 +77,23 @@ export async function verifyFirebaseToken(
  * Priority: OTP bypass (fixed code) → backend-generated OTP (phone + code
  * against otp_codes) → Firebase idToken. The idToken path stays available in
  * every mode so app builds from the Firebase era keep logging in.
+ *
+ * `purpose`: steps that follow a separate code screen (sign-up, PIN reset) also
+ * take the pass that screen got from /auth/verify-otp. `verifiedAt` is then
+ * when the code was checked.
  */
 export async function verifyPhoneFromRequest(
-  body: PhoneAuthRequest
-): Promise<{ success: boolean; phone?: string; message: string }> {
+  body: PhoneAuthRequest,
+  purpose?: VerificationPurpose
+): Promise<{ success: boolean; phone?: string; message: string; verifiedAt?: Date }> {
+  if (purpose && body.verificationToken) {
+    const pass = readVerificationPass(body.verificationToken, purpose);
+    if (!pass) {
+      return { success: false, message: 'Your verification has expired. Please request a new code.' };
+    }
+    return { success: true, phone: pass.phone, message: 'Phone verified', verifiedAt: pass.verifiedAt };
+  }
+
   if (isOtpBypassEnabled()) {
     if (!body.phone || !body.code) {
       return { success: false, message: 'Phone and OTP code are required' };

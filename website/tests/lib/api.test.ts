@@ -285,6 +285,30 @@ describe('401: refresh, then account pages vs public pages (H7)', () => {
     expect(mockLogout).not.toHaveBeenCalled()
   })
 
+  it('a wrong PIN or code is sent ONCE — no refresh and repeat, which counted one mistake twice', async () => {
+    mockRefresh.mockResolvedValue(true)
+    for (const call of [
+      () => authApi.verifyPin('0300', '1111'),
+      () => authApi.verifyLoginWithCode('0300', '000000'),
+      () => authApi.checkOtpCode('0300', '000000', 'register'),
+      () => authApi.resetPinWithCode('0300', '000000', '4826'),
+    ]) {
+      seen.length = 0
+      replies.push({ status: 401, data: { message: 'Wrong' } })
+      await expect(call()).rejects.toBeTruthy()
+      expect(seen).toHaveLength(1)
+    }
+    expect(mockRefresh).not.toHaveBeenCalled()
+  })
+
+  it('checkOtpCode: the pass comes back; an older server without the check gives undefined', async () => {
+    replies.push({ status: 200, data: { success: true, data: { verificationToken: 'pass' } } })
+    await expect(authApi.checkOtpCode('0300', '123456', 'register')).resolves.toBe('pass')
+    expect(body()).toEqual({ phone: '0300', code: '123456', purpose: 'register' })
+    replies.push({ status: 404, data: {} })
+    await expect(authApi.checkOtpCode('0300', '123456', 'register')).resolves.toBeUndefined()
+  })
+
   it('the server still unreachable for the refresh keeps the session', async () => {
     mockStillSignedIn.value = true
     mockRefresh.mockResolvedValue(false)

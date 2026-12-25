@@ -282,5 +282,5 @@ export const styles = StyleSheet.create({
   successSub: { fontSize: 14, color: COLORS.gray600, marginTop: SPACING.sm, textAlign: 'center' },
   successOrder: { fontSize: 14, color: COLORS.gray500, marginTop: SPACING.sm, textAlign: 'center' },
   successOrderBold: { fontWeight: '600', color: COLORS.gray700 },
-  successActions: { flexDirection: 'row', gap: SPACING.sm, marginTop: SPACING.lg, width: '100%' },
+  successActions: { gap: SPACING.sm, marginTop: SPACING.lg, width: '100%' },
 });

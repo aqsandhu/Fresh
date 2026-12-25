@@ -80,6 +80,9 @@ const styles = StyleSheet.create({
   },
   textBase: {
     fontWeight: '600',
+    // Two buttons side by side: the words wrap instead of being cut off.
+    flexShrink: 1,
+    textAlign: 'center',
   },
   // Variants
   primary: {

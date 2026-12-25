@@ -217,7 +217,7 @@ export async function hasCouponsTable(): Promise<boolean> {
   } catch (errCaught: unknown) {
     const err = asCaughtError(errCaught);
     logger.warn('Could not probe coupons table', { error: err?.message });
-    couponsTableCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return couponsTableCached;
 }

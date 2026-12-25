@@ -8,6 +8,7 @@ jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { sh
 jest.mock('@components/common/DoorPhotoCropModal', () => ({ DoorPhotoCropModal: () => null }));
 jest.mock('@components/checkout/CheckoutMapPicker', () => ({ CheckoutMapPicker: () => null }));
 jest.mock('@/lib/geolocation', () => ({ getAccuratePosition: jest.fn() }));
+jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: () => [{ granted: false }, jest.fn()] }));
 jest.mock('@/lib/pickDoorPhoto', () => ({ pickDoorPhotoFromLibrary: jest.fn() }));
 jest.mock('@services/address.service', () => ({
   __esModule: true,

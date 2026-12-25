@@ -52,7 +52,7 @@ export async function hasLocationAddedByColumn(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe location_added_by column', { error: error?.message });
-    locationAddedByCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
 
   return locationAddedByCached;

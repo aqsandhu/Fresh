@@ -60,8 +60,10 @@ async function hasOtpTable(): Promise<boolean> {
     otpTableCached = (result.rowCount ?? 0) > 0;
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
-    logger.warn('Could not probe otp_codes table', { error: error?.message });
-    otpTableCached = false;
+    // Not an answer, so not remembered: one lost connection used to switch the
+    // one-time codes off until the server was restarted.
+    logger.warn('Could not probe otp_codes table — will ask again', { error: error?.message });
+    return false;
   }
   return otpTableCached;
 }
@@ -99,7 +101,7 @@ export async function ensureOtpTable(): Promise<boolean> {
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
       logger.warn('Could not create otp_codes table automatically', { error: error?.message });
-      otpTableCached = false;
+      otpTableCached = null;
       return false;
     } finally {
       await pool.end().catch(() => undefined);

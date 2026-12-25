@@ -7,7 +7,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  TextInput,
   TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,14 +17,18 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Toast from 'react-native-toast-message';
 import { AuthStackParamList, RootStackParamList } from '@app-types';
 import { COLORS, SPACING, BORDER_RADIUS, VALIDATION } from '@utils/constants';
-import { isOtpBypassEnabled, isBuildTimeOtpBypass, isValidOtpBypassCode, otpBypassHint } from '@utils/otpBypass';
+import { isOtpBypassEnabled, otpBypassHint } from '@utils/otpBypass';
 import { finishAuthRedirect } from '@utils/authRedirect';
 import { Button, Input, LoadingOverlay } from '@components';
 import AuthShell from '@components/auth/AuthShell';
 import AuthStepIndicator, { RegisterStep } from '@components/auth/AuthStepIndicator';
 import PinInput from '@components/auth/PinInput';
+import OtpInput from '@components/auth/OtpInput';
+import { FormError } from '@components/auth/FormError';
+import { authService } from '@services/auth.service';
+import { isWeakPin, WEAK_PIN_MESSAGE } from '@/lib/pinStrength';
 import { useAuthStore } from '@store';
-import { setLastPhone } from '@/lib/phoneStorage';
+import { rememberPinPhone, setLastPhone } from '@/lib/phoneStorage';
 import { getDevicePhoneNumber, startSmsOtpListener } from '@/lib/phoneAutoFill';
 import { formatPhoneNumber } from '@utils/helpers';
 
@@ -35,13 +38,17 @@ type PinStage = 'create' | 'confirm';
 
 export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigation }) => {
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { phone: paramPhone, autoOtp, redirect, code: paramCode } = route.params ?? {};
+  const { phone: paramPhone, autoOtp, redirect, code: paramCode, verificationToken: paramPass } = route.params ?? {};
 
   const initialStep: RegisterStep = paramCode && paramPhone ? 'profile' : 'phone';
   const [step, setStep] = useState<RegisterStep>(initialStep);
   const [phone, setPhone] = useState(paramPhone ?? '');
   const [verifiedOtpCode, setVerifiedOtpCode] = useState(paramCode ?? '');
-  const [otp, setOtp] = useState(['', '', '', '', '', '']);
+  const [verificationToken, setVerificationToken] = useState(paramPass);
+  const [otp, setOtp] = useState('');
+  const [checking, setChecking] = useState(false);
+  /** Why this step was refused — shown on this step until the next try. */
+  const [stepError, setStepError] = useState('');
   const [timer, setTimer] = useState(0);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -53,9 +60,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
 
   const autoOtpStarted = useRef(false);
   const phoneHintShown = useRef(false);
-  const otpInputRefs = useRef<(TextInput | null)[]>([]);
 
   const { sendOtp, register, setPin, isLoading } = useAuthStore();
+  const busy = isLoading || checking;
 
   useEffect(() => {
     if (timer > 0) {
@@ -66,6 +73,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
 
   const sendRegisterOtp = useCallback(
     async (phoneNumber: string, channel?: 'whatsapp' | 'sms') => {
+      setStepError('');
       try {
         const result = await sendOtp(phoneNumber, channel);
         if (result.userExists) {
@@ -79,11 +87,12 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
         setOtpChannel(result.channel);
         setPhone(phoneNumber);
         setStep('otp');
-        setOtp(['', '', '', '', '', '']);
+        setOtp('');
         setTimer(60);
       } catch (errCaught: unknown) {
         const err = asCaughtError(errCaught);
-        Toast.show({ type: 'error', text1: err.message || 'Failed to send OTP' });
+        setStepError(err.message || 'Could not send the code. Please try again.');
+        setTimer(0);
       }
     },
     [navigation, redirect, sendOtp]
@@ -112,10 +121,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
   useEffect(() => {
     if (step !== 'otp' || isOtpBypassEnabled()) return;
     const stop = startSmsOtpListener((code) => {
-      setOtp(code.split(''));
+      setOtp(code);
       verifyOtp(code);
     });
     return stop;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
   const validatePhone = (value: string): boolean => {
@@ -137,46 +147,23 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
   };
 
   const verifyOtp = async (code: string) => {
-    if (code.length !== 6) return;
-
-    if (isBuildTimeOtpBypass() && !isValidOtpBypassCode(code)) {
-      Toast.show({ type: 'error', text1: 'Invalid OTP. Please try again.' });
-      setOtp(['', '', '', '', '', '']);
-      otpInputRefs.current[0]?.focus();
-      return;
-    }
-
-    setVerifiedOtpCode(code);
-    setStep('profile');
-    Toast.show({ type: 'success', text1: 'Phone verified! Now set up your profile.' });
-  };
-
-  /** Keyboard autofill/paste inserts the whole code into one box — distribute. */
-  const applyFullCode = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 6);
-    if (!digits) return;
-    setOtp(Array.from({ length: 6 }, (_, i) => digits[i] ?? ''));
-    otpInputRefs.current[Math.min(digits.length, 5)]?.focus();
-    if (digits.length === 6) verifyOtp(digits);
-  };
-
-  const handleOtpChange = (index: number, value: string) => {
-    if (value.length > 1) {
-      applyFullCode(value);
-      return;
-    }
-    const newOtp = [...otp];
-    newOtp[index] = value;
-    setOtp(newOtp);
-    if (value && index < 5) otpInputRefs.current[index + 1]?.focus();
-    if (index === 5 && value) {
-      verifyOtp([...newOtp.slice(0, 5), value].join(''));
-    }
-  };
-
-  const handleOtpKeyPress = (index: number, key: string) => {
-    if (key === 'Backspace' && !otp[index] && index > 0) {
-      otpInputRefs.current[index - 1]?.focus();
+    if (code.length !== 6 || checking) return;
+    setStepError('');
+    setChecking(true);
+    try {
+      // Ask the server NOW. "Phone verified!" used to appear for any six
+      // digits; a wrong code was only refused after the name was filled in.
+      const pass = await authService.checkOtpCode(phone, code, 'register');
+      setVerificationToken(pass);
+      setVerifiedOtpCode(code);
+      setStep('profile');
+      if (pass) Toast.show({ type: 'success', text1: 'Phone verified! Now set up your profile.' });
+    } catch (errCaught: unknown) {
+      const err = asCaughtError(errCaught);
+      setStepError(err.message || 'Invalid OTP. Please try again.');
+      setOtp('');
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -197,13 +184,16 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
   const onProfileSubmit = async () => {
     if (!validateProfile()) return;
     if (!verifiedOtpCode) {
-      Toast.show({ type: 'error', text1: 'Verification expired. Please verify OTP again.' });
+      setStepError('Your verification has expired. Please request a new code.');
       setStep('phone');
       return;
     }
 
+    setStepError('');
     try {
-      await register(phone, verifiedOtpCode, name.trim(), email.trim() || undefined);
+      await register(phone, verifiedOtpCode, name.trim(), email.trim() || undefined, undefined, verificationToken);
+      // Signed in from here on: this number is this phone's number.
+      await setLastPhone(phone);
       Toast.show({ type: 'success', text1: 'Almost done — create your 4-digit PIN' });
       setPinStage('create');
       setPinValue('');
@@ -212,14 +202,26 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
       const msg = err.message || 'Registration failed';
-      Toast.show({ type: 'error', text1: msg });
+      setStepError(msg);
       if (msg.includes('expired') || msg.includes('not found')) {
         setStep('phone');
+      } else if (err.statusCode === 401) {
+        // Only an older server still says "wrong code" here.
+        setVerifiedOtpCode('');
+        setOtp('');
+        setStep('otp');
       }
     }
   };
 
   const handlePinFirst = (entered: string) => {
+    // The server refuses an easy PIN — say so now, not after typing it twice.
+    if (isWeakPin(entered)) {
+      setStepError(WEAK_PIN_MESSAGE);
+      setPinValue('');
+      return;
+    }
+    setStepError('');
     setPinValue(entered);
     setPinConfirm('');
     setPinStage('confirm');
@@ -227,21 +229,22 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
 
   const handlePinConfirm = async (entered: string) => {
     if (entered !== pin) {
-      Toast.show({ type: 'error', text1: 'PINs do not match. Please try again.' });
+      setStepError('PINs do not match. Please try again.');
       setPinStage('create');
       setPinValue('');
       setPinConfirm('');
       return;
     }
 
+    setStepError('');
     try {
       await setPin(entered);
-      await setLastPhone(phone);
+      await rememberPinPhone(phone);
       Toast.show({ type: 'success', text1: 'PIN set! You can use it next time you log in.' });
       finishAuthRedirect(rootNavigation, redirect);
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err.message || 'Failed to save PIN' });
+      setStepError(err.message || 'Failed to save PIN');
       setPinStage('create');
       setPinValue('');
       setPinConfirm('');
@@ -250,7 +253,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
 
   const handleResend = (channel?: 'whatsapp' | 'sms') => {
     setTimer(60);
-    setOtp(['', '', '', '', '', '']);
+    setOtp('');
     sendRegisterOtp(phone, channel).catch(console.error);
   };
 
@@ -262,7 +265,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
 
   return (
     <SafeAreaView style={styles.container}>
-      <LoadingOverlay visible={isLoading} message="Please wait..." />
+      <LoadingOverlay visible={busy} message="Please wait..." />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.keyboardView}
@@ -324,6 +327,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
                   autoComplete="tel"
                   autoFocus
                 />
+                <FormError message={stepError} />
+                <View style={styles.codeSpacer} />
                 <Button
                   title="Send Verification Code"
                   onPress={onPhoneSubmit}
@@ -346,31 +351,22 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
                     </>
                   )}
                 </Text>
-                <View style={styles.otpRow}>
-                  {otp.map((digit, index) => (
-                    <TextInput
-                      key={index}
-                      ref={(ref) => {
-                        otpInputRefs.current[index] = ref;
-                      }}
-                      style={[styles.otpInput, digit ? styles.otpInputFilled : null]}
-                      value={digit}
-                      onChangeText={(value) => handleOtpChange(index, value)}
-                      onKeyPress={({ nativeEvent }) => handleOtpKeyPress(index, nativeEvent.key)}
-                      keyboardType="number-pad"
-                      // >1 so keyboard autofill can insert the whole code —
-                      // the handler distributes it across the boxes.
-                      maxLength={index === 0 ? 6 : 1}
-                      textContentType="oneTimeCode"
-                      autoComplete={index === 0 ? 'sms-otp' : 'off'}
-                      selectTextOnFocus
-                    />
-                  ))}
-                </View>
+                <OtpInput
+                  value={otp}
+                  onChange={(next) => {
+                    setOtp(next);
+                    if (next) setStepError('');
+                  }}
+                  onComplete={verifyOtp}
+                  disabled={busy}
+                  hasError={!!stepError}
+                />
+                <FormError message={stepError} />
+                <View style={styles.codeSpacer} />
                 <Button
                   title="Verify Phone"
-                  onPress={() => verifyOtp(otp.join(''))}
-                  disabled={otp.some((d) => !d)}
+                  onPress={() => verifyOtp(otp)}
+                  disabled={otp.length !== 6 || busy}
                   size="large"
                 />
                 <View style={styles.resendWrap}>
@@ -395,7 +391,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
                   style={styles.changeNumberBtn}
                   onPress={() => {
                     setStep('phone');
-                    setOtp(['', '', '', '', '', '']);
+                    setOtp('');
+                    setStepError('');
                   }}
                 >
                   <MaterialIcons name="arrow-back" size={16} color={COLORS.gray500} />
@@ -437,6 +434,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
                   autoCapitalize="none"
                   leftIcon={<MaterialIcons name="email" size={20} color={COLORS.gray400} />}
                 />
+                <FormError message={stepError} />
+                <View style={styles.codeSpacer} />
                 <Button title="Continue to PIN" onPress={onProfileSubmit} disabled={!name.trim()} size="large" />
               </View>
             )}
@@ -456,8 +455,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ route, navigatio
                   onChange={pinStage === 'create' ? setPinValue : setPinConfirm}
                   onComplete={pinStage === 'create' ? handlePinFirst : handlePinConfirm}
                   disabled={isLoading}
-                  autoFocus={pinStage === 'create'}
+                  hasError={!!stepError}
+                  autoFocus
                 />
+                <FormError message={stepError} />
                 {pinStage === 'confirm' && !isLoading && (
                   <TouchableOpacity
                     style={styles.startOverBtn}
@@ -518,28 +519,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   phoneBold: { fontWeight: '600', color: COLORS.gray700 },
-  otpRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: SPACING.sm,
-    marginBottom: SPACING.lg,
-  },
-  otpInput: {
-    width: 44,
-    height: 52,
-    borderWidth: 2,
-    borderColor: COLORS.gray200,
-    borderRadius: BORDER_RADIUS.md,
-    fontSize: 20,
-    fontWeight: '700',
-    textAlign: 'center',
-    color: COLORS.gray900,
-    backgroundColor: COLORS.gray50,
-  },
-  otpInputFilled: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primaryLighter,
-  },
+  codeSpacer: { height: SPACING.lg },
   resendWrap: { alignItems: 'center', marginTop: SPACING.md },
   timerText: { fontSize: 14, color: COLORS.gray500 },
   timerBold: { fontWeight: '600', color: COLORS.gray700 },

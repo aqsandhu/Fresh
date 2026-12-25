@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { LogBox, View, Text, StyleSheet } from 'react-native';
+import { AppState, LogBox, View, Text, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -8,7 +8,9 @@ import { AppNavigator } from '@navigation';
 import { useNetworkStatus } from '@hooks';
 import { useAuthStore, useWishlistStore } from '@store';
 import { notificationService } from '@services/notification.service';
-import { navigationRef } from '@navigation/navigationUtils';
+import { whenNavigationReady } from '@navigation/navigationUtils';
+import { openNotification } from '@/lib/openNotification';
+import { getPushState, registerThisPhone, resetPushState } from '@/lib/pushRegistration';
 import { COLORS, SPACING } from '@utils/constants';
 import { ErrorBoundary, MarketingCartTracker } from '@components/common';
 import { VariableWeightNoticeModal } from '@components/common/VariableWeightNoticeModal';
@@ -75,28 +77,14 @@ export default function App() {
     refreshWidgetConfig().catch(() => {});
   }, []);
 
-  // Handle push-notification taps: deep-link into the order tracking screen.
-  useEffect(() => {
-    const unsubscribe = notificationService.addNotificationResponseListener((data) => {
-      if (!navigationRef.isReady()) return;
-      // Cart reminder → open the cart; complaint reply → my complaints.
-      if (data?.screen === 'cart') {
-        (navigationRef as any).navigate('Main', { screen: 'Cart' });
-        return;
-      }
-      if (data?.screen === 'complaints') {
-        (navigationRef as any).navigate('Main', { screen: 'Orders', params: { screen: 'MyComplaints' } });
-        return;
-      }
-      const orderId = data?.orderId || data?.order_id;
-      if (!orderId) return;
-      (navigationRef as any).navigate('Main', {
-        screen: 'Orders',
-        params: { screen: 'TrackOrder', params: { orderId: String(orderId) } },
-      });
-    });
-    return unsubscribe;
-  }, []);
+  // A tap on a phone notification opens the page it is about.
+  useEffect(
+    () =>
+      notificationService.addNotificationResponseListener((data) => {
+        whenNavigationReady(() => openNotification(data));
+      }),
+    []
+  );
 
   // The wishlist follows the account (W22): after sign-in, and on app start
   // with a session, join this phone's unsent changes or read the account's list.
@@ -107,20 +95,25 @@ export default function App() {
     });
   }, [isAuthenticated]);
 
-  // Register for push notifications after login and on app start when
-  // already authenticated (persisted session).
+  // Phone notifications: this phone registers after sign-in and on app start.
+  // If it did not work (no internet, permission given later in the phone
+  // settings) it is tried again whenever the app comes back to the front.
   useEffect(() => {
-    if (!isAuthenticated) return;
-    (async () => {
-      try {
-        const token = await notificationService.registerForPushNotifications();
-        if (token) {
-          await notificationService.sendPushTokenToServer(token);
-        }
-      } catch {
-        // Push registration is best-effort
-      }
-    })();
+    if (!isAuthenticated) {
+      resetPushState();
+      return;
+    }
+    void registerThisPhone({ ask: true });
+    const appState = AppState.addEventListener('change', (next) => {
+      if (next === 'active' && getPushState() !== 'on') void registerThisPhone({ ask: false });
+    });
+    const stopTokenWatch = notificationService.addPushTokenListener(() => {
+      void registerThisPhone({ ask: false });
+    });
+    return () => {
+      appState.remove();
+      stopTokenWatch();
+    };
   }, [isAuthenticated]);
 
   return (

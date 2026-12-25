@@ -11,19 +11,17 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Image,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import { Address } from '@app-types';
 import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
 import { Button, Input } from '@components';
-import { DoorPhotoCropModal } from '@components/common/DoorPhotoCropModal';
+import { DoorPhotoField } from '@components/address/DoorPhotoField';
 import { addressService, type CreateAddressRequest } from '@services/address.service';
 import { DEFAULT_MAP_LAT, DEFAULT_MAP_LNG } from '@/lib/googleMaps';
 import { getAccuratePosition } from '@/lib/geolocation';
 import { normalizeAddressType, type AddressTypeValue } from '@/constants/addressTypes';
-import { pickDoorPhotoFromLibrary } from '@/lib/pickDoorPhoto';
 import { CheckoutMapPicker } from './CheckoutMapPicker';
 import { AddressTypePicker } from './AddressTypePicker';
 
@@ -70,9 +68,6 @@ export const CheckoutAddressForm = forwardRef<CheckoutAddressFormHandle, Checkou
     const [addressType, setAddressType] = useState<AddressTypeValue>(
       normalizeAddressType(initial?.label)
     );
-    const [cropVisible, setCropVisible] = useState(false);
-    const [cropUri, setCropUri] = useState<string | null>(null);
-    const [cropSize, setCropSize] = useState({ width: 0, height: 0 });
     const [areaName, setAreaName] = useState(initial?.areaName || '');
     const [writtenAddress, setWrittenAddress] = useState(initial?.fullAddress || '');
     const [landmark, setLandmark] = useState(initial?.landmark || '');
@@ -162,14 +157,6 @@ export const CheckoutAddressForm = forwardRef<CheckoutAddressFormHandle, Checkou
       void runGpsCapture();
     };
 
-    const handlePickDoorImage = async () => {
-      const picked = await pickDoorPhotoFromLibrary();
-      if (!picked) return;
-      setCropUri(picked.uri);
-      setCropSize({ width: picked.width, height: picked.height });
-      setCropVisible(true);
-    };
-
     const handleSubmit = useCallback(async (): Promise<Address | null> => {
       const trimmed = writtenAddress.trim();
       if (trimmed.length < 5) {
@@ -243,18 +230,6 @@ export const CheckoutAddressForm = forwardRef<CheckoutAddressFormHandle, Checkou
       <View style={styles.wrap}>
         <AddressTypePicker value={addressType} onChange={setAddressType} />
 
-        <DoorPhotoCropModal
-          visible={cropVisible}
-          imageUri={cropUri}
-          imageWidth={cropSize.width}
-          imageHeight={cropSize.height}
-          onCancel={() => setCropVisible(false)}
-          onConfirm={(uri) => {
-            setDoorImage(uri);
-            setCropVisible(false);
-          }}
-        />
-
         <Input
           label="Area Name"
           placeholder="e.g., Gulberg, DHA"
@@ -287,18 +262,10 @@ export const CheckoutAddressForm = forwardRef<CheckoutAddressFormHandle, Checkou
           onChangeText={setLandmark}
         />
 
-        <Text style={styles.fieldLabel}>Door Picture (Optional)</Text>
-        <TouchableOpacity style={styles.doorBtn} onPress={handlePickDoorImage}>
-          {doorImage ? (
-            <Image source={{ uri: doorImage }} style={styles.doorImage} />
-          ) : (
-            <>
-              <MaterialIcons name="add-a-photo" size={28} color={COLORS.gray400} />
-              <Text style={styles.doorHint}>Tap to upload a picture of your door</Text>
-              <Text style={styles.doorSubHint}>Helps our delivery partner find your location</Text>
-            </>
-          )}
-        </TouchableOpacity>
+        <DoorPhotoField
+          value={doorImage}
+          onChange={(uri) => setDoorImage(uri ?? initial?.doorImage ?? null)}
+        />
 
         <Text style={[styles.fieldLabel, { marginTop: SPACING.md }]}>
           📍 Pin Map Location (Optional)
@@ -417,20 +384,6 @@ const styles = StyleSheet.create({
   },
   cityText: { fontSize: 15, color: COLORS.gray800 },
   addressInput: { minHeight: 80, paddingTop: SPACING.sm },
-  doorBtn: {
-    minHeight: 100,
-    borderRadius: BORDER_RADIUS.lg,
-    borderWidth: 2,
-    borderColor: COLORS.gray200,
-    borderStyle: 'dashed',
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.gray50,
-    overflow: 'hidden',
-  },
-  doorImage: { width: '100%', height: 120 },
-  doorHint: { fontSize: 14, color: COLORS.gray500, marginTop: SPACING.xs, textAlign: 'center' },
-  doorSubHint: { fontSize: 12, color: COLORS.gray400, marginTop: 4, textAlign: 'center' },
   gpsRow: { gap: SPACING.sm },
   mapOutlineBtn: {
     flexDirection: 'row',

@@ -138,6 +138,10 @@ function buildVerifyLoginSchema(): ObjectSchema {
   });
 }
 
+// The pass handed out by /auth/verify-otp (sign-up and PIN reset only). When
+// it is there it wins over a code sent along with it.
+const verificationTokenField = Joi.string().max(2000);
+
 function buildVerifyRegisterSchema(): ObjectSchema {
   const profileFields = {
     full_name: commonSchemas.name.required(),
@@ -149,9 +153,11 @@ function buildVerifyRegisterSchema(): ObjectSchema {
       phone: commonSchemas.phone,
       code: otpCodeField.optional(),
       idToken: idTokenField,
+      verificationToken: verificationTokenField,
       ...profileFields,
     })
-      .xor('code', 'idToken')
+      .or('code', 'idToken', 'verificationToken')
+      .oxor('code', 'idToken')
       .with('code', 'phone');
   }
   return Joi.object({
@@ -170,9 +176,11 @@ function buildResetPinConfirmSchema(): ObjectSchema {
       phone: commonSchemas.phone,
       code: otpCodeField.optional(),
       idToken: idTokenField,
+      verificationToken: verificationTokenField,
       newPin: newPinField,
     })
-      .xor('code', 'idToken')
+      .or('code', 'idToken', 'verificationToken')
+      .oxor('code', 'idToken')
       .with('code', 'phone');
   }
   return Joi.object({
@@ -188,6 +196,12 @@ export const authSchemas = {
     // Backend-OTP mode: default is WhatsApp-first with SMS fallback; an
     // explicit 'sms' means the user tapped "Send via SMS instead".
     channel: Joi.string().valid('whatsapp', 'sms'),
+  }),
+
+  verifyOtp: Joi.object({
+    phone: commonSchemas.phone.required(),
+    code: otpCodeField,
+    purpose: Joi.string().valid('register', 'reset_pin').required(),
   }),
 
   get verifyLogin() {

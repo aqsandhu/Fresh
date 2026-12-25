@@ -17,6 +17,12 @@ jest.mock('@react-navigation/native', () => {
   };
 });
 
+const mockOpenOrder = jest.fn();
+jest.mock('@/navigation/navigationUtils', () => ({
+  ...jest.requireActual('@/navigation/navigationUtils'),
+  openOrder: (id: string) => mockOpenOrder(id),
+}));
+
 const mockToast = { show: jest.fn() };
 jest.mock('react-native-toast-message', () => ({ __esModule: true, get default() { return mockToast; } }));
 
@@ -251,7 +257,7 @@ describe('CheckoutScreen', () => {
           alert.mock.calls[0][2]!.find((b) => b.text === 'See that order')!.onPress!();
         });
         await waitFor(() =>
-          expect(mockNav.navigate).toHaveBeenCalledWith('Main', { screen: 'Orders', params: { screen: 'TrackOrder', params: { orderId: 'ord-1' } } })
+          expect(mockOpenOrder).toHaveBeenCalledWith('ord-1')
         );
         expect(ordersPosted()).toHaveLength(1);
         expect(mockClearCart).not.toHaveBeenCalled();

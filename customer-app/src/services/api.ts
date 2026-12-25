@@ -12,6 +12,13 @@ hydrateCachedCityId();
 
 export const NETWORK_RETRY_DELAY_MS = 1500;
 
+/**
+ * Here a 401 means "wrong PIN / wrong code", not "session expired". Refreshing
+ * the session and sending the same PIN again counted every mistake twice, so
+ * the account was locked after three wrong tries instead of five.
+ */
+const CREDENTIAL_CALLS = /\/auth\/(verify-pin|verify-otp|verify-login|verify-register|reset-pin|send-otp|pin-status|logout)\b/;
+
 const apiClient: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
   timeout: API_TIMEOUT,
@@ -55,7 +62,12 @@ apiClient.interceptors.response.use(
       return apiClient.request(originalRequest);
     }
 
-    if (error.response?.status === 401 && originalRequest && !originalRequest._retried) {
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !originalRequest._retried &&
+      !CREDENTIAL_CALLS.test(originalRequest.url || '')
+    ) {
       const isRefreshCall = originalRequest.url?.includes('/auth/refresh');
       if (isRefreshCall) {
         await forceLogout();

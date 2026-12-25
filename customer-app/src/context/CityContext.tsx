@@ -154,6 +154,11 @@ export function useCityContext(): CityContextValue {
   return ctx;
 }
 
+/** The chosen city's name, or undefined while there is none (never a placeholder). */
+export function useSelectedCityName(): string | undefined {
+  return useContext(CityContext)?.selectedCity?.name || undefined;
+}
+
 export function useOptionalCityName(): string {
   const ctx = useContext(CityContext);
   return ctx?.selectedCity?.name || 'Your city';

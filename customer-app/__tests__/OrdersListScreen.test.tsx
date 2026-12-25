@@ -57,12 +57,23 @@ beforeEach(() => {
 });
 
 describe('OrdersListScreen', () => {
-  it('a guest is sent to log in and comes back to Orders', async () => {
+  it('a guest is offered sign-in — nothing opens by itself, nothing loads for ever', async () => {
     auth.isAuthenticated = false;
-    render(<OrdersListScreen />);
-    await waitFor(() =>
-      expect(mockNav.navigate).toHaveBeenCalledWith('Auth', { screen: 'Login', params: { redirect: 'Orders' } })
-    );
+    const s = render(<OrdersListScreen />);
+    expect(await s.findByText('Sign in to see your orders')).toBeTruthy();
+    expect(mockNav.navigate).not.toHaveBeenCalled();
+    fireEvent.press(s.getByText('Sign In'));
+    expect(mockNav.navigate).toHaveBeenCalledWith('Auth', { screen: 'Login', params: { redirect: 'Orders' } });
+  });
+
+  it("signing out takes the last customer's orders off the screen", async () => {
+    const s = render(<OrdersListScreen />);
+    await s.findByText('Order #ORD-1');
+    auth.isAuthenticated = false;
+    s.rerender(<OrdersListScreen />);
+    expect(await s.findByText('Sign in to see your orders')).toBeTruthy();
+    expect(s.queryByText('Order #ORD-1')).toBeNull();
+    expect(mockNav.navigate).not.toHaveBeenCalled();
   });
 
   it('shows the right action for each status', async () => {

@@ -15,6 +15,8 @@ import {
 } from '../../utils/response';
 import { normalizePhoneNumber } from '../../utils/validators';
 import { verifyPhoneFromRequest } from '../../services/otp.service';
+import { issueVerificationPass, VERIFICATION_PASS_SECONDS, type VerificationPurpose } from '../../services/phoneVerification.service';
+import { getPinStatusForPhone } from '../../config/pinAuth';
 import { isOtpBypassEnabled } from '../../config/otpBypass';
 import { getOtpMode, OTP_RESEND_COOLDOWN_SECONDS } from '../../config/otpProvider';
 import {
@@ -116,6 +118,29 @@ export const sendOtpHandler = asyncHandler(async (req: Request, res: Response) =
 });
 
 // ============================================================================
+// CHECK A CODE ON ITS OWN SCREEN (sign-up, forgot PIN)
+// POST /api/auth/verify-otp  { phone, code, purpose }
+// ----------------------------------------------------------------------------
+// Answers right away whether the code is right and gives a short-lived pass
+// for the next step (services/phoneVerification.service.ts).
+// ============================================================================
+export const verifyOtpCode = asyncHandler(async (req: Request, res: Response) => {
+  const { phone, code, purpose } = req.body as { phone: string; code: string; purpose: VerificationPurpose };
+  const result = await verifyPhoneFromRequest({ phone, code });
+  if (!result.success || !result.phone) {
+    return unauthorizedResponse(res, result.message);
+  }
+  successResponse(
+    res,
+    {
+      verificationToken: issueVerificationPass(result.phone, purpose),
+      expiresInSec: VERIFICATION_PASS_SECONDS,
+    },
+    'Phone verified'
+  );
+});
+
+// ============================================================================
 // STEP 2a: VERIFY OTP & LOGIN (existing user)
 // POST /api/auth/verify-login
 // ============================================================================
@@ -173,6 +198,12 @@ export const verifyLoginOtp = asyncHandler(async (req: Request, res: Response) =
 
   logger.info('User logged in via Firebase OTP', { userId: user.id, phone: user.phone });
 
+  // Lets the app offer to choose a PIN right away — an account without one is
+  // sent to the one-time code on every sign-in.
+  const hasPin = await getPinStatusForPhone(user.phone)
+    .then((s) => s.hasPin)
+    .catch(() => undefined);
+
   authSuccess(
     req,
     res,
@@ -186,6 +217,7 @@ export const verifyLoginOtp = asyncHandler(async (req: Request, res: Response) =
         is_phone_verified: true,
       },
       tokens,
+      ...(hasPin === undefined ? {} : { hasPin }),
     },
     'Login successful'
   );
@@ -198,7 +230,7 @@ export const verifyLoginOtp = asyncHandler(async (req: Request, res: Response) =
 export const verifyRegisterOtp = asyncHandler(async (req: Request, res: Response) => {
   const { full_name, email, password } = req.body;
 
-  const tokenResult = await verifyPhoneFromRequest(req.body);
+  const tokenResult = await verifyPhoneFromRequest(req.body, 'register');
   if (!tokenResult.success) {
     return unauthorizedResponse(res, tokenResult.message);
   }

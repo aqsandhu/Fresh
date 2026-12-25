@@ -58,13 +58,20 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+/**
+ * Calls that carry their own proof (a PIN, a code). A 401 there means "wrong
+ * PIN / code", not "session ran out": refreshing the session and sending the
+ * same wrong PIN again counted ONE mistake as two towards the lock.
+ */
+const CREDENTIAL_CALL = /\/auth\/(pin-status|send-otp|verify-otp|verify-login|verify-register|verify-pin|reset-pin)\b/
+
 // Response interceptor for error handling
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const original = error.config as (typeof error.config & { _retried?: boolean }) | undefined
 
-    if (error.response?.status === 401 && original && !original._retried) {
+    if (error.response?.status === 401 && original && !original._retried && !CREDENTIAL_CALL.test(original.url || '')) {
       const isRefreshCall = original.url?.includes('/auth/refresh')
       // A 401 from an auth endpoint (bad PIN, bad credentials) is an expected
       // failure of the inline login/sign-up flow — don't yank the user away

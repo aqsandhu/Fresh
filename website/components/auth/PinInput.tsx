@@ -49,6 +49,18 @@ export default function PinInput({
     if (autoFocus) refs.current[0]?.focus()
   }, [autoFocus])
 
+  // After a refused PIN the boxes are empty and usable again: put the cursor
+  // back, so the next try is just typing.
+  const wasDisabled = useRef(false)
+  useEffect(() => {
+    if (disabled) {
+      wasDisabled.current = true
+    } else if (wasDisabled.current) {
+      wasDisabled.current = false
+      if (autoFocus && value === '') refs.current[0]?.focus()
+    }
+  }, [disabled, autoFocus, value])
+
   const setCharAt = (index: number, char: string) => {
     if (!char) {
       onChange(value.slice(0, index))
@@ -76,7 +88,8 @@ export default function PinInput({
       return
     }
     setCharAt(i, digits[0])
-    if (i < LENGTH - 1) refs.current[i + 1]?.focus()
+    // The digits always fill from the left, whichever box was tapped.
+    refs.current[Math.min(i, value.length, LENGTH - 2) + 1]?.focus()
   }
 
   const handleKey = (i: number, e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -113,8 +126,10 @@ export default function PinInput({
           ref={(el) => { refs.current[i] = el }}
           type={mask ? 'password' : 'text'}
           inputMode="numeric"
-          autoComplete={i === 0 ? 'one-time-code' : 'off'}
-          maxLength={1}
+          // Not 'one-time-code': the phone then offered the SMS code as the PIN.
+          autoComplete="off"
+          // Room for a pasted PIN; one box still shows one digit.
+          maxLength={LENGTH}
           aria-label={`${label} digit ${i + 1} of ${LENGTH}`}
           value={c === '_' ? '' : c}
           onChange={(e) => handleInput(i, e.target.value)}

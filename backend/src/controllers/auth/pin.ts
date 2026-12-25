@@ -9,11 +9,13 @@ import { asyncHandler } from '../../middleware';
 import { successResponse, errorResponse, unauthorizedResponse } from '../../utils/response';
 import { normalizePhoneNumber } from '../../utils/validators';
 import { verifyPhoneFromRequest } from '../../services/otp.service';
-import { getPinStatusForPhone, ensurePinColumns, hasPinColumns } from '../../config/pinAuth';
+import { getPinStatusForPhone, ensurePinColumns, PIN_CHECK_UNAVAILABLE_MESSAGE } from '../../config/pinAuth';
 import {
   pinAttemptFailed,
   clearPinFailures,
   reservePinAttempt,
+  releasePinAttempt,
+  PIN_FAIL_THRESHOLD,
 } from '../../config/pinLockout';
 import logger from '../../utils/logger';
 import { isWeakPin, WEAK_PIN_MESSAGE } from '../../utils/pinStrength';
@@ -112,6 +114,20 @@ export const setPin = asyncHandler(async (req: Request, res: Response) => {
   successResponse(res, { sessions_revoked: sessionsRevoked }, 'PIN saved');
 });
 
+/** "Try again in 15 minutes" — the customer must know how long the pause is. */
+function pinLockedMessage(lockedUntil: number): string {
+  const minutes = Math.max(1, Math.ceil((lockedUntil - Date.now()) / 60000));
+  const wait = minutes >= 120 ? `${Math.ceil(minutes / 60)} hours` : `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  return `Too many wrong PIN attempts. Please try again in ${wait}, or tap "Forgot PIN" to set a new one.`;
+}
+
+/** Same words for "no such account" and "wrong PIN" — the count is kept for unknown numbers too. */
+function wrongPinMessage(fails: number): string {
+  const left = PIN_FAIL_THRESHOLD - fails;
+  if (left <= 0) return 'Wrong PIN. Please try again.';
+  return `Wrong PIN. Please try again. (${left} ${left === 1 ? 'try' : 'tries'} left)`;
+}
+
 /**
  * POST /api/auth/verify-pin
  * Body: { phone, pin }. Issues new JWT pair on success — same shape as
@@ -130,24 +146,28 @@ export const verifyPin = asyncHandler(async (req: Request, res: Response) => {
   if (!lockState.allowed) {
     const retryAfter = Math.ceil((lockState.lockedUntil - Date.now()) / 1000);
     res.setHeader('Retry-After', String(retryAfter));
-    return errorResponse(
-      res,
-      'Too many failed PIN attempts. Try again later or reset your PIN.',
-      429
+    return errorResponse(res, pinLockedMessage(lockState.lockedUntil), 429);
+  }
+
+  // The database could not be asked: that is not a wrong PIN. Give the counted
+  // attempt back and say what happened.
+  let result;
+  try {
+    if (!(await ensurePinColumns())) {
+      await releasePinAttempt(normalizedPhone, lockState);
+      return errorResponse(res, PIN_CHECK_UNAVAILABLE_MESSAGE, 503);
+    }
+    result = await query(
+      `SELECT id, phone, full_name, email, pin_hash, role, status, is_phone_verified
+         FROM users
+        WHERE phone = $1 AND deleted_at IS NULL`,
+      [normalizedPhone]
     );
+  } catch (err) {
+    logger.error('PIN check failed before the PIN was compared', { err });
+    await releasePinAttempt(normalizedPhone, lockState).catch(() => undefined);
+    return errorResponse(res, PIN_CHECK_UNAVAILABLE_MESSAGE, 503);
   }
-
-  await ensurePinColumns();
-  if (!(await hasPinColumns())) {
-    return unauthorizedResponse(res, 'Invalid phone or PIN');
-  }
-
-  const result = await query(
-    `SELECT id, phone, full_name, email, pin_hash, role, status, is_phone_verified
-       FROM users
-      WHERE phone = $1 AND deleted_at IS NULL`,
-    [normalizedPhone]
-  );
 
   if (result.rows.length === 0 || !result.rows[0].pin_hash) {
     // Same error for "no user" and "no PIN set" — prevents phone enumeration.
@@ -155,8 +175,12 @@ export const verifyPin = asyncHandler(async (req: Request, res: Response) => {
     // case it was (account-status enumeration via timing).
     await bcrypt.compare(pin, DUMMY_PIN_HASH).catch(() => undefined);
     // We still count a failure so attackers can't probe phones for free.
-    await pinAttemptFailed(normalizedPhone);
-    return unauthorizedResponse(res, 'Invalid phone or PIN');
+    const { fails, lockedUntil } = await pinAttemptFailed(normalizedPhone);
+    if (lockedUntil) {
+      res.setHeader('Retry-After', String(Math.ceil((lockedUntil - Date.now()) / 1000)));
+      return errorResponse(res, pinLockedMessage(lockedUntil), 429);
+    }
+    return unauthorizedResponse(res, wrongPinMessage(fails));
   }
 
   const user = result.rows[0];
@@ -166,18 +190,14 @@ export const verifyPin = asyncHandler(async (req: Request, res: Response) => {
   // stranger whose number is an admin or a suspended customer.
   const valid = await bcrypt.compare(pin, user.pin_hash);
   if (!valid) {
-    const { lockedUntil } = await pinAttemptFailed(normalizedPhone);
+    const { lockedUntil, fails } = await pinAttemptFailed(normalizedPhone);
     logger.warn('PIN verify failed', { userId: user.id, lockedUntil });
     if (lockedUntil) {
       const retryAfter = Math.ceil((lockedUntil - Date.now()) / 1000);
       res.setHeader('Retry-After', String(retryAfter));
-      return errorResponse(
-        res,
-        'Too many failed PIN attempts. Try again later or reset your PIN.',
-        429
-      );
+      return errorResponse(res, pinLockedMessage(lockedUntil), 429);
     }
-    return unauthorizedResponse(res, 'Invalid phone or PIN');
+    return unauthorizedResponse(res, wrongPinMessage(fails));
   }
 
   // PIN login is a customer convenience — staff (admin / rider) sign in from their own panel / app.
@@ -236,7 +256,7 @@ export const resetPinConfirm = asyncHandler(async (req: Request, res: Response) 
   // so a refused easy PIN used to force a new SMS (B33).
   if (isWeakPin(newPin)) return errorResponse(res, WEAK_PIN_MESSAGE, 400);
 
-  const fbResult = await verifyPhoneFromRequest(req.body);
+  const fbResult = await verifyPhoneFromRequest(req.body, 'reset_pin');
   if (!fbResult.success || !fbResult.phone) {
     return unauthorizedResponse(res, fbResult.message || 'Invalid verification token');
   }
@@ -261,10 +281,22 @@ export const resetPinConfirm = asyncHandler(async (req: Request, res: Response) 
   }
 
   const pinHash = await bcrypt.hash(newPin, PIN_BCRYPT_ROUNDS);
-  await query(
-    'UPDATE users SET pin_hash = $1, pin_set_at = NOW(), updated_at = NOW() WHERE id = $2',
-    [pinHash, userRow.rows[0].id]
+  // A pass from /auth/verify-otp sets a PIN once: it is refused when the PIN
+  // was already changed after that code was checked (same second allowed — the
+  // pass carries whole seconds).
+  const updated = await query(
+    `UPDATE users SET pin_hash = $1, pin_set_at = NOW(), updated_at = NOW()
+      WHERE id = $2
+        AND ($3::timestamptz IS NULL OR pin_set_at IS NULL OR pin_set_at < $3::timestamptz + INTERVAL '1 second')
+      RETURNING id`,
+    [pinHash, userRow.rows[0].id, fbResult.verifiedAt ?? null]
   );
+  if (updated.rows.length === 0) {
+    return unauthorizedResponse(res, 'Your verification has expired. Please request a new code.');
+  }
+  // Same as changing the PIN in Settings: whoever was signed in under the old
+  // PIN is signed out (a forgotten PIN may be a stolen phone).
+  await revokeAllUserRefreshTokens(userRow.rows[0].id);
 
   // After a successful OTP-backed reset, clear the brute-force counter.
   await clearPinFailures(normalizedPhone);

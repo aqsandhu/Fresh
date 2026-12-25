@@ -263,6 +263,16 @@ export const refreshToken = asyncHandler(async (req: Request, res: Response) => 
   }
 });
 
+/** Whose session a (validly signed) refresh token is — sign-out also works after the access token ran out. */
+function userIdOfRefreshToken(token: string | null | undefined): string | null {
+  if (!token) return null;
+  try {
+    return verifyRefreshToken(token).userId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Logout user (optional - for token blacklist)
  * POST /api/auth/logout
@@ -285,6 +295,17 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
     // Every session ended → every live socket too (B29). A single-device
     // logout leaves the other devices' sockets alone; that device closes its own.
     disconnectUserSockets(req.user.id);
+  }
+
+  // The phone that signs out stops getting this customer's notifications. Only
+  // the token this phone itself presents, and only from the signed-in account.
+  const pushToken = typeof req.body?.pushToken === 'string' ? req.body.pushToken.trim() : '';
+  const signedOutUserId = req.user?.id ?? userIdOfRefreshToken(refreshTokenValue);
+  if (pushToken && pushToken.length <= 512 && signedOutUserId) {
+    await query(
+      `UPDATE users SET device_tokens = array_remove(device_tokens, $2) WHERE id = $1`,
+      [signedOutUserId, pushToken]
+    ).catch((err) => logger.warn('Could not remove the push token at sign-out', { err }));
   }
 
   if (req.user) {
@@ -355,8 +376,14 @@ export const updateProfile = asyncHandler(async (req: Request, res: Response) =>
   let paramIndex = 1;
 
   if (full_name !== undefined) {
+    // An empty name used to be saved: a profile form that had not loaded the
+    // name wiped it when the customer only wanted to change the e-mail.
+    const name = typeof full_name === 'string' ? full_name.trim() : '';
+    if (name.length < 2 || name.length > 100) {
+      return errorResponse(res, 'Please enter your name (2 to 100 characters)', 400);
+    }
     updates.push(`full_name = $${paramIndex++}`);
-    values.push(full_name);
+    values.push(name);
   }
 
   if (email !== undefined) {

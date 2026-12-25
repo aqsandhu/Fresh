@@ -1,5 +1,5 @@
 import { asCaughtError } from '@/lib/caughtError';
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,7 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Toast from 'react-native-toast-message';
 import { OrdersStackParamList, Order, RootStackParamList } from '@app-types';
@@ -51,16 +51,20 @@ export const OrdersListScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadOrders = useCallback(async () => {
+  const loadedOnce = useRef(false);
+
+  /** quiet = keep the list on screen when this refresh fails. */
+  const loadOrders = useCallback(async (quiet = false) => {
     try {
       setError(null);
       const response = await orderService.getOrders();
       if (response.success) {
         setOrders(response.data?.data ?? []);
+        loadedOnce.current = true;
       }
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      setError(err.message || 'Failed to load orders');
+      if (!quiet) setError(err.message || 'Failed to load orders');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -68,14 +72,25 @@ export const OrdersListScreen: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    // Signed out: the last customer's orders go, and the page offers sign-in.
+    // (It used to open the sign-in window by itself, right after signing out.)
+    loadedOnce.current = false;
+    setOrders([]);
+    setError(null);
     if (!isAuthenticated) {
-      rootNavigation.navigate('Auth', { screen: 'Login', params: { redirect: 'Orders' } });
+      setLoading(false);
       return;
     }
     setLoading(true);
-    setOrders([]);
     loadOrders();
-  }, [isAuthenticated, loadOrders, rootNavigation, selectedCityId]);
+  }, [isAuthenticated, loadOrders, selectedCityId]);
+
+  // Coming back to this page shows a new order or a new status by itself.
+  useFocusEffect(
+    useCallback(() => {
+      if (isAuthenticated && loadedOnce.current) void loadOrders(true);
+    }, [isAuthenticated, loadOrders])
+  );
 
   useEffect(() => {
     if (activeTab === 'all') {
@@ -214,10 +229,26 @@ export const OrdersListScreen: React.FC = () => {
     );
   };
 
+  if (!isAuthenticated) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <EmptyState
+          icon="receipt-long"
+          title="Sign in to see your orders"
+          message="Your orders and their delivery status show here after you sign in."
+          actionTitle="Sign In"
+          onAction={() =>
+            rootNavigation.navigate('Auth', { screen: 'Login', params: { redirect: 'Orders' } })
+          }
+        />
+      </SafeAreaView>
+    );
+  }
+
   if (error && !loading) {
     return (
       <SafeAreaView style={styles.container}>
-        <ErrorView message={error} onRetry={loadOrders} />
+        <ErrorView message={error} onRetry={() => void loadOrders()} />
       </SafeAreaView>
     );
   }

@@ -23,7 +23,7 @@ export const EditProfileScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<ProfileStackParamList>>();
   const { user, updateUser } = useAuthStore();
   
-  const [name, setName] = useState(user?.full_name || user?.name || '');
+  const [name, setName] = useState(user?.fullName || '');
   const [email, setEmail] = useState(user?.email || '');
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<{ name?: string; email?: string }>({});
@@ -65,14 +65,12 @@ export const EditProfileScreen: React.FC = () => {
       navigation.goBack();
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
-      // Only fall back to a local save on genuine network errors (no server
-      // response). Surface server errors (e.g. 409 email conflict) instead.
+      // Stay on the form so nothing typed is lost. (Without internet it used to
+      // say "will sync later", but nothing ever sent it.)
       if (error?.statusCode) {
         Toast.show({ type: 'error', text1: error.message || 'Failed to update profile' });
       } else {
-        updateUser({ full_name: name.trim(), email: email.trim() || undefined });
-        Toast.show({ type: 'info', text1: 'Saved locally — will sync when back online' });
-        navigation.goBack();
+        Toast.show({ type: 'error', text1: 'No internet connection', text2: 'Your changes were not saved. Please try again.' });
       }
     } finally {
       setLoading(false);
@@ -103,11 +101,7 @@ export const EditProfileScreen: React.FC = () => {
                 {name.charAt(0).toUpperCase()}
               </Text>
             )}
-            <TouchableOpacity style={styles.cameraButton}>
-              <MaterialIcons name="camera-alt" size={18} color={COLORS.white} />
-            </TouchableOpacity>
           </View>
-          <Text style={styles.changePhotoText}>Change Photo</Text>
         </View>
 
         {/* Form */}
@@ -200,24 +194,6 @@ const styles = StyleSheet.create({
     fontSize: 36,
     fontWeight: 'bold',
     color: COLORS.white,
-  },
-  cameraButton: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: COLORS.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 3,
-    borderColor: COLORS.white,
-  },
-  changePhotoText: {
-    fontSize: 14,
-    color: COLORS.primary,
-    marginTop: SPACING.sm,
   },
   form: {
     padding: SPACING.lg,

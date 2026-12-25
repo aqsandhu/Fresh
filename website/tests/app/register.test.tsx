@@ -35,7 +35,7 @@ jest.mock('@/components/ui/BrandLogo', () => ({ __esModule: true, default: () =>
 jest.mock('@/components/ui/AutoHeight', () => ({ __esModule: true, default: ({ children }: any) => <>{children}</> }))
 const mockSetAuth = jest.fn()
 jest.mock('@/store/cartStore', () => ({ useAuthStore: () => ({ setAuth: mockSetAuth }) }))
-jest.mock('@/lib/api', () => ({ authApi: { sendOtp: jest.fn(), verifyRegisterWithCode: jest.fn(), verifyRegister: jest.fn(), setPin: jest.fn() } }))
+jest.mock('@/lib/api', () => ({ authApi: { sendOtp: jest.fn(), checkOtpCode: jest.fn(), verifyRegisterWithCode: jest.fn(), verifyRegister: jest.fn(), setPin: jest.fn() } }))
 
 import RegisterPage from '@/app/(auth)/register/page'
 
@@ -51,6 +51,7 @@ beforeEach(() => {
   authApi.verifyRegisterWithCode.mockResolvedValue(created)
   authApi.verifyRegister.mockResolvedValue(created)
   authApi.setPin.mockResolvedValue({ success: true })
+  authApi.checkOtpCode.mockResolvedValue('pass-1')
   mockConfirm.mockResolvedValue({ user: { getIdToken: async () => 'fb-token' } })
 })
 
@@ -80,7 +81,7 @@ describe('RegisterPage', () => {
     expect(toast.success).toHaveBeenCalledWith('Code sent on WhatsApp')
     await code('424242')
     await profile()
-    expect(authApi.verifyRegisterWithCode).toHaveBeenCalledWith({ phone: '+923001230005', code: '424242', full_name: 'Sana Khan', email: 'sana@x.pk' })
+    expect(authApi.verifyRegisterWithCode).toHaveBeenCalledWith({ phone: '+923001230005', code: '424242', full_name: 'Sana Khan', email: 'sana@x.pk', verificationToken: 'pass-1' })
     expect(mockSetAuth).toHaveBeenCalledWith(expect.objectContaining({ id: 'u5', name: 'Sana Khan' }), { accessToken: 'at', refreshToken: 'rt' })
     await pin('New PIN', '4826')
     await pin('Confirm PIN', '4826')
@@ -94,11 +95,11 @@ describe('RegisterPage', () => {
     await code()
     await profile('Sana Khan', '')
     await pin('New PIN', '1234')
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/too easy to guess/))
+    expect(screen.getByRole('alert')).toHaveTextContent(/too easy to guess/)
     expect(screen.queryByLabelText('Confirm PIN digit 1 of 4')).toBeNull()
     await pin('New PIN', '4826')
     await pin('Confirm PIN', '4827')
-    expect(toast.error).toHaveBeenCalledWith('PINs do not match. Please try again.')
+    expect(screen.getByRole('alert')).toHaveTextContent(/not the same/)
     expect(await screen.findByLabelText('New PIN digit 1 of 4')).toBeInTheDocument()
     expect(authApi.setPin).not.toHaveBeenCalled()
   })
@@ -118,13 +119,27 @@ describe('RegisterPage', () => {
     expect(await screen.findByLabelText('Code digit 1 of 6')).toBeInTheDocument()
   })
 
+  it('a wrong code is refused on the code page itself — the name page never opens', async () => {
+    authApi.checkOtpCode.mockRejectedValueOnce({ response: { status: 401, data: { message: 'Wrong code. Please check it.' } } })
+    jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    render(<RegisterPage />)
+    await phone()
+    await code('000000')
+    expect(screen.getByRole('alert')).toHaveTextContent('Wrong code. Please check it.')
+    expect(screen.queryByLabelText('Full Name')).toBeNull()
+    expect(screen.getByLabelText('Code digit 1 of 6')).toHaveValue('')
+    await code('424242')
+    expect(await screen.findByLabelText('Full Name')).toBeInTheDocument()
+  })
+
   it('a wrong server code found at account creation returns to the code step', async () => {
     authApi.verifyRegisterWithCode.mockRejectedValueOnce({ response: { status: 400, data: { message: 'Incorrect verification code' } } })
     render(<RegisterPage />)
     await phone()
+    authApi.checkOtpCode.mockResolvedValue(undefined) // an older server cannot check it earlier
     await code('000000')
     await profile()
-    expect(toast.error).toHaveBeenCalledWith('Incorrect verification code')
+    expect(screen.getByRole('alert')).toHaveTextContent('Incorrect verification code')
     expect(await screen.findByLabelText('Code digit 1 of 6')).toHaveValue('')
   })
 
@@ -132,8 +147,10 @@ describe('RegisterPage', () => {
     authApi.sendOtp.mockResolvedValueOnce({ data: { userExists: false, phone: '+923001230005', mode: 'bypass' } })
     const { unmount } = render(<RegisterPage />)
     await phone()
+    authApi.checkOtpCode.mockResolvedValueOnce(undefined) // older server: the test code is checked here
+    jest.spyOn(console, 'error').mockImplementation(() => undefined)
     await code('999999')
-    expect(toast.error).toHaveBeenCalledWith('Invalid OTP. Please try again.')
+    expect(screen.getByRole('alert')).toHaveTextContent(/Wrong code/)
     expect(screen.queryByLabelText('Full Name')).toBeNull()
     unmount()
     authApi.sendOtp.mockResolvedValueOnce({ data: { userExists: false, phone: '+923001230005', mode: 'firebase' } })

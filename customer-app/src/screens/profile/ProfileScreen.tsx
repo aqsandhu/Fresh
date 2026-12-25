@@ -85,12 +85,17 @@ export const ProfileScreen: React.FC = () => {
   }, [isAuthenticated, selectedCity?.id]);
 
   const handleSaveProfile = async () => {
+    const name = editName.trim();
+    if (name.length < 2) {
+      Toast.show({ type: 'error', text1: 'Please write your name' });
+      return;
+    }
     setSaving(true);
     try {
       // Backend updateProfile expects snake_case full_name
-      const res = await authService.updateProfile({ full_name: editName, email: editEmail || undefined });
+      const res = await authService.updateProfile({ full_name: name, email: editEmail.trim() || undefined });
       if (res.success) {
-        updateUser({ fullName: editName, email: editEmail || undefined });
+        updateUser({ fullName: name, email: editEmail.trim() || user?.email });
         setIsEditing(false);
         Toast.show({ type: 'success', text1: 'Profile updated successfully!' });
       }

@@ -4,7 +4,8 @@
 const mockApi = { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 jest.mock('../src/services/api', () => ({ __esModule: true, get default() { return mockApi; } }));
 jest.mock('@/lib/expoRuntime', () => ({ supportsRemotePush: () => true }));
-jest.mock('expo-device', () => ({ isDevice: true }));
+const mockDevice = { isDevice: true };
+jest.mock('expo-device', () => ({ get isDevice() { return mockDevice.isDevice; } }));
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { extra: { eas: { projectId: 'proj-1' } } } } }));
 const mockNotifications = {
   setNotificationHandler: jest.fn(),
@@ -14,9 +15,15 @@ const mockNotifications = {
   scheduleNotificationAsync: jest.fn(async () => 'local-1'),
   cancelScheduledNotificationAsync: jest.fn(),
   cancelAllScheduledNotificationsAsync: jest.fn(),
+  setNotificationChannelAsync: jest.fn(async () => undefined),
+  AndroidImportance: { MAX: 5 },
+  addNotificationResponseReceivedListener: jest.fn(),
+  getLastNotificationResponse: jest.fn(),
+  clearLastNotificationResponse: jest.fn(),
 };
 jest.mock('expo-notifications', () => mockNotifications);
 
+import { Platform } from 'react-native';
 import { notificationService } from '../src/services/notification.service';
 
 beforeEach(() => jest.clearAllMocks());
@@ -25,14 +32,14 @@ describe('push registration', () => {
   it('already allowed → no second prompt, the token is returned', async () => {
     mockNotifications.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
     mockNotifications.getExpoPushTokenAsync.mockResolvedValue({ data: 'ExponentPushToken[abc]' });
-    await expect(notificationService.registerForPushNotifications()).resolves.toBe('ExponentPushToken[abc]');
+    await expect(notificationService.getPushToken({ ask: true })).resolves.toEqual({ token: 'ExponentPushToken[abc]' });
     expect(mockNotifications.requestPermissionsAsync).not.toHaveBeenCalled();
   });
 
   it('the customer says no → no token (nothing is registered)', async () => {
     mockNotifications.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
     mockNotifications.requestPermissionsAsync.mockResolvedValue({ status: 'denied' });
-    await expect(notificationService.registerForPushNotifications()).resolves.toBeNull();
+    await expect(notificationService.getPushToken({ ask: true })).resolves.toEqual({ token: null, reason: 'blocked' });
     expect(mockNotifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
   });
 
@@ -42,6 +49,57 @@ describe('push registration', () => {
     expect(mockApi.post).toHaveBeenCalledWith('/notifications/register', { token: 'tok' });
     mockApi.post.mockRejectedValueOnce(new Error('down'));
     await expect(notificationService.sendPushTokenToServer('tok')).resolves.toMatchObject({ success: false });
+  });
+});
+
+describe('Android', () => {
+  const os = Platform.OS;
+  beforeEach(() => { (Platform as { OS: string }).OS = 'android'; });
+  afterEach(() => { (Platform as { OS: string }).OS = os; });
+
+  it('makes a loud channel BEFORE asking (Android 13 shows no question without one)', async () => {
+    const steps: string[] = [];
+    mockNotifications.setNotificationChannelAsync.mockImplementation(async () => void steps.push('channel'));
+    mockNotifications.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
+    mockNotifications.requestPermissionsAsync.mockImplementation(async () => { steps.push('ask'); return { status: 'granted' }; });
+    mockNotifications.getExpoPushTokenAsync.mockImplementation(async () => { steps.push('token'); return { data: 'T' }; });
+    await notificationService.getPushToken({ ask: true });
+    expect(steps).toEqual(['channel', 'ask', 'token']);
+    expect(mockNotifications.setNotificationChannelAsync).toHaveBeenCalledWith('default', expect.objectContaining({ importance: 5 }));
+  });
+
+  it('an Android virtual phone with Google Play gets messages too (testing); an iPhone simulator cannot', async () => {
+    mockDevice.isDevice = false;
+    mockNotifications.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
+    mockNotifications.getExpoPushTokenAsync.mockResolvedValue({ data: 'T' });
+    await expect(notificationService.getPushToken({ ask: true })).resolves.toEqual({ token: 'T' });
+    (Platform as { OS: string }).OS = 'ios';
+    await expect(notificationService.getPushToken({ ask: true })).resolves.toEqual({ token: null, reason: 'unsupported' });
+    mockDevice.isDevice = true;
+  });
+
+  it('a quiet check never shows the permission question', async () => {
+    mockNotifications.getPermissionsAsync.mockResolvedValue({ status: 'denied' });
+    await expect(notificationService.getPushToken({ ask: false })).resolves.toEqual({ token: null, reason: 'blocked' });
+    expect(mockNotifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe('taps', () => {
+  const tap = (identifier: string, data: object) => ({ notification: { request: { identifier, content: { data } } } });
+
+  it('the tap that started the app is handed over, once', () => {
+    let live: (r: unknown) => void = () => undefined;
+    mockNotifications.addNotificationResponseReceivedListener.mockImplementation((fn) => { live = fn; return { remove: jest.fn() }; });
+    mockNotifications.getLastNotificationResponse.mockReturnValue(tap('n1', { orderId: 'o1' }));
+    const handler = jest.fn();
+    notificationService.addNotificationResponseListener(handler);
+    expect(handler).toHaveBeenCalledWith({ orderId: 'o1' });
+    live(tap('n1', { orderId: 'o1' })); // Android reports the same tap to the listener too
+    expect(handler).toHaveBeenCalledTimes(1);
+    live(tap('n2', { orderId: 'o2' }));
+    expect(handler).toHaveBeenLastCalledWith({ orderId: 'o2' });
+    expect(mockNotifications.clearLastNotificationResponse).toHaveBeenCalled();
   });
 });
 
