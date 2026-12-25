@@ -14,6 +14,7 @@ import {
   FeaturedProductsSection,
   DeliveryInfoSection,
 } from '@components/home/sections';
+import { LatestArticles } from '@components/articles/LatestArticles';
 import { cartService, type MyCoupon } from '@services/cart.service';
 import { CouponWinModal } from '@components/common/CouponWinModal';
 import { useCityContext } from '@/context/CityContext';
@@ -37,6 +38,7 @@ export const HomeScreen: React.FC = () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['featured-products'] }),
         queryClient.invalidateQueries({ queryKey: ['categories'] }),
+        queryClient.invalidateQueries({ queryKey: ['articles'] }),
       ]);
     } finally {
       setRefreshing(false);
@@ -61,6 +63,11 @@ export const HomeScreen: React.FC = () => {
 
   const goToShop = (screen: 'ProductsMain' = 'ProductsMain') => {
     (navigation.getParent() as { navigate: (name: string, params?: object) => void } | undefined)?.navigate('Shop', { screen });
+  };
+
+  /** A page of the Profile tab, with the profile itself underneath for Back. */
+  const openProfile = (screen: string, params?: object) => {
+    (navigation.getParent() as { navigate: (name: string, params?: object) => void } | undefined)?.navigate('Profile', { screen, params, initial: false });
   };
 
   return (
@@ -91,6 +98,7 @@ export const HomeScreen: React.FC = () => {
             (navigation.getParent() as { navigate: (name: string, params?: object) => void } | undefined)?.navigate('Profile', { screen: 'AttaChakkiMain' })
           }
         />
+        <LatestArticles onOpen={(slug) => openProfile('Article', { slug })} onSeeAll={() => openProfile('Articles')} />
         <DeliveryInfoSection />
         <View style={{ height: tabBarInset }} />
       </ScrollView>
