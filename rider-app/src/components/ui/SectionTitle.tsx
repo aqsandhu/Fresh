@@ -29,9 +29,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.md,
     marginBottom: spacing.sm,
   },
   title: {
+    flexShrink: 1,
     fontSize: typography.size.xs,
     fontWeight: typography.weight.bold,
     color: colors.textMuted,

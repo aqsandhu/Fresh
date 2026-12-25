@@ -9,12 +9,14 @@ interface ScreenHeaderProps {
   subtitle?: string;
   onBack?: () => void;
   right?: React.ReactNode;
+  /** On its own line under the title — for what would squeeze a long title at the side. */
+  below?: React.ReactNode;
   /** Dark header (used on Home) vs. light header (inner screens). */
   variant?: 'light' | 'dark';
   style?: StyleProp<ViewStyle>;
 }
 
-const ScreenHeader: React.FC<ScreenHeaderProps> = ({ title, subtitle, onBack, right, variant = 'light', style }) => {
+const ScreenHeader: React.FC<ScreenHeaderProps> = ({ title, subtitle, onBack, right, below, variant = 'light', style }) => {
   const insets = useSafeAreaInsets();
   const dark = variant === 'dark';
   const fg = dark ? colors.textInverse : colors.text;
@@ -39,7 +41,7 @@ const ScreenHeader: React.FC<ScreenHeaderProps> = ({ title, subtitle, onBack, ri
         </TouchableOpacity>
       ) : null}
       <View style={styles.titles}>
-        <Text style={[styles.title, { color: fg }]} numberOfLines={1}>
+        <Text style={[styles.title, { color: fg }]} numberOfLines={2}>
           {title}
         </Text>
         {subtitle ? (
@@ -47,6 +49,7 @@ const ScreenHeader: React.FC<ScreenHeaderProps> = ({ title, subtitle, onBack, ri
             {subtitle}
           </Text>
         ) : null}
+        {below ? <View style={styles.below}>{below}</View> : null}
       </View>
       {right ? <View style={styles.right}>{right}</View> : null}
     </View>
@@ -85,6 +88,7 @@ const styles = StyleSheet.create({
     fontSize: typography.size.sm,
     marginTop: 2,
   },
+  below: { marginTop: spacing.xs },
   right: { marginLeft: spacing.sm },
 });
 

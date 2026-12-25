@@ -130,7 +130,7 @@ const EarningsScreen: React.FC = () => {
 
       <View style={styles.block}>
         <SectionTitle title={t('earnings.totalLifetime')} />
-        <View style={styles.tiles}>
+        <View style={[styles.tiles, styles.tilesInBlock]}>
           <StatTile label={t('profile.totalEarned')} value={formatCurrency(pay?.totalEarned ?? rider?.totalEarnings ?? 0)} icon="trophy-outline" />
           <StatTile label={t('profile.totalDeliveries')} value={String(rider?.totalDeliveries ?? 0)} icon="motorbike" />
         </View>
@@ -174,10 +174,11 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: colors.gray900, borderColor: colors.gray900 },
   chipText: { fontSize: typography.size.sm, fontWeight: typography.weight.semibold, color: colors.textSecondary },
   chipTextOn: { color: colors.white },
-  tiles: { flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.lg },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg },
+  tilesInBlock: { paddingHorizontal: 0 },
   block: { marginTop: spacing.xl, paddingHorizontal: spacing.lg },
-  cashRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
-  cashLabel: { fontSize: typography.size.md, color: colors.textSecondary },
+  cashRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md, paddingVertical: 6 },
+  cashLabel: { flex: 1, fontSize: typography.size.md, color: colors.textSecondary },
   cashValue: { fontSize: typography.size.md, color: colors.text, fontWeight: typography.weight.medium },
   cashBold: { fontSize: typography.size.lg, fontWeight: typography.weight.bold, color: colors.text },
   divider: { height: 1, backgroundColor: colors.border, marginVertical: spacing.sm },
