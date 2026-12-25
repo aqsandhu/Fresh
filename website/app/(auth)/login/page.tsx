@@ -8,9 +8,8 @@ export const dynamic = 'force-dynamic'
 import { asCaughtError } from '@/lib/caughtError';
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import Link from 'next/link'
 import { m, AnimatePresence } from 'framer-motion'
-import { ArrowRight, ArrowLeft, Shield, Loader2 } from 'lucide-react'
+import { ArrowRight, ArrowLeft, Loader2 } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
@@ -26,6 +25,7 @@ import { firebaseErrorMessage } from '@/lib/firebase-errors'
 import { isOtpBypassEnabled, otpBypassHint, resolveOtpMode, isCodeEntryMode, type OtpMode } from '@/lib/otpBypass'
 import { pinSignInErrorMessage } from '@/lib/signInError'
 import { isWeakPin, WEAK_PIN_MESSAGE } from '@/lib/pinStrength'
+import { LoginFooter } from '@/components/auth/LoginFooter'
 import PinInput from '@/components/auth/PinInput'
 import FormError from '@/components/auth/FormError'
 import BrandLogo from '@/components/ui/BrandLogo'
@@ -793,33 +793,7 @@ export default function LoginPage() {
           </AnimatePresence>
           </AutoHeight>
 
-          {!isCompactStep && (
-            <>
-          {/* Divider */}
-          <div className="relative my-6">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-gray-200" />
-            </div>
-            <div className="relative flex justify-center text-sm">
-              <span className="px-2 bg-white text-gray-500">or</span>
-            </div>
-          </div>
-
-          {/* Register Link */}
-          <p className="text-center text-gray-600">
-            Don&apos;t have an account?{' '}
-            <Link href="/register" className="text-primary-600 font-semibold hover:text-primary-700">
-              Register
-            </Link>
-          </p>
-
-          {/* Security Note */}
-          <div className="mt-6 flex items-center justify-center gap-2 text-xs text-gray-500">
-            <Shield className="w-3.5 h-3.5" />
-            <span>OTP verification keeps your account secure</span>
-          </div>
-            </>
-          )}
+          {!isCompactStep && <LoginFooter />}
         </div>
       </m.div>
     </div>

@@ -769,36 +769,6 @@ export interface Customer {
 }
 
 // ---------------------------------------------------------------------------
-// AUTH TYPES
-// ---------------------------------------------------------------------------
-
-export interface LoginCredentials {
-  phone: string;
-  password?: string;
-}
-
-export interface AuthResponse {
-  user: User;
-  tokens: {
-    accessToken: string;
-    refreshToken: string;
-    expiresIn: string;
-    refreshExpiresIn: string;
-  };
-}
-
-export interface OtpVerification {
-  phone: string;
-  otp: string;
-}
-
-export interface RegisterData {
-  name: string;
-  phone: string;
-  email?: string;
-}
-
-// ---------------------------------------------------------------------------
 // UTILITY / HELPER TYPES
 // ---------------------------------------------------------------------------
 
@@ -826,3 +796,4 @@ export * from './portalApi';
 export * from './apiRows';
 export * from './placeOrderOnce';
 export * from './articleBody';
+export * from './authTypes';

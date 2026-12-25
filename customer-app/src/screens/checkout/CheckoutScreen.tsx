@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Modal,
-  Image,
   TextInput,
   useWindowDimensions,
 } from 'react-native';
@@ -19,13 +18,12 @@ import Toast from 'react-native-toast-message';
 import { Address, CartStackParamList, RootStackParamList } from '@app-types';
 import { DeliverySlotWithCapacity } from '@services/order.service';
 import { COLORS, SPACING, BORDER_RADIUS, ERROR_MESSAGES } from '@utils/constants';
+import { CheckoutItems } from './CheckoutItems';
 import { styles } from './CheckoutScreen.styles';
 import {
   formatCurrency,
-  formatProductUnitSuffix,
   formatSlotTimeRange,
 } from '@utils/helpers';
-import { resolveLineUnitPrice, unitLabelShort, unitPriceCaption } from '@/lib/unitPricing';
 import { addressMatchesSelectedCity } from '@/lib/cityStorage';
 import { useOptionalCityName } from '@/context/CityContext';
 import { getSelectedCityId } from '@/lib/cityStorage';
@@ -765,45 +763,7 @@ export const CheckoutScreen: React.FC = () => {
         <View style={styles.section}>
           <Text style={styles.summaryHeading}>Order Summary</Text>
 
-          <ScrollView style={styles.itemsList} nestedScrollEnabled showsVerticalScrollIndicator={false}>
-            {items.map((item) => {
-              const unit = item.unit || 'full';
-              const unitSuffix = unitLabelShort(unit);
-              const linePrice = resolveLineUnitPrice(item);
-              const caption = unitPriceCaption(unit);
-              const imageUri = item.product.images?.[0] || item.product.imageUrl;
-              return (
-                <View key={`${item.product.id}::${unit}`} style={styles.lineItem}>
-                  <View style={styles.lineThumb}>
-                    {imageUri ? (
-                      <Image source={{ uri: imageUri }} style={styles.lineImage} />
-                    ) : (
-                      <MaterialIcons name="shopping-bag" size={20} color={COLORS.gray400} />
-                    )}
-                  </View>
-                  <View style={styles.lineContent}>
-                    <Text style={styles.lineName} numberOfLines={2}>
-                      {item.product.name}
-                      {unitSuffix ? (
-                        <Text style={styles.lineUnitSuffix}> ({unitSuffix})</Text>
-                      ) : null}
-                    </Text>
-                    <Text style={styles.lineMeta}>
-                      {item.quantity} x {formatCurrency(linePrice)}
-                      {unit === 'full' ? (
-                        <Text style={styles.lineMetaMuted}>
-                          {formatProductUnitSuffix(item.product.unit)}
-                        </Text>
-                      ) : caption ? (
-                        <Text style={styles.lineMetaCaption}> {caption}</Text>
-                      ) : null}
-                    </Text>
-                  </View>
-                  <Text style={styles.linePrice}>{formatCurrency(linePrice * item.quantity)}</Text>
-                </View>
-              );
-            })}
-          </ScrollView>
+          <CheckoutItems items={items} />
 
           {/* Coupon */}
           <View style={styles.couponBox}>

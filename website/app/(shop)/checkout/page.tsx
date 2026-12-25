@@ -9,7 +9,6 @@ import { asCaughtError } from '@/lib/caughtError'
 import PinReauthGate from '@/components/auth/PinReauthGate'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
-import Image from 'next/image'
 import { m } from 'framer-motion'
 import {
   MapPin,
@@ -23,8 +22,7 @@ import { isAxiosError } from 'axios'
 import toast from 'react-hot-toast'
 import Button from '@/components/ui/Button'
 import { useCartStore, useAuthStore } from '@/store/cartStore'
-import { formatPriceShort, formatProductUnitSuffix } from '@/lib/utils'
-import { resolveLineUnitPrice, unitPriceCaption, unitLabelShort } from '@/lib/unitPricing'
+import { formatPriceShort } from '@/lib/utils'
 import { getSlotAvailability } from '@/lib/timeSlots'
 import { pktDateString, pktWallClock } from '@/lib/businessDate'
 import {
@@ -46,6 +44,7 @@ import { usePreviousOrderDialog } from '@/components/checkout/PreviousOrderDialo
 import { placeOrderOnce } from '@freshbazar/shared-types'
 import { browserCheckoutStorage, checkoutLines, lookupOrder, sendOrder } from '@/lib/placeOrder'
 import DeliveryTimeSection from '@/components/checkout/DeliveryTimeSection'
+import { CheckoutItems } from '@/components/checkout/CheckoutItems'
 import CouponBox from '@/components/checkout/CouponBox'
 import type {
   AppliedCoupon,
@@ -752,57 +751,7 @@ function CheckoutPage() {
                 Order Summary
               </h2>
 
-              {/* Items */}
-              <div className="space-y-3 mb-6 max-h-48 overflow-y-auto">
-                {items.map((item) => {
-                  const unit = item.unit || 'full'
-                  const unitSuffix = unitLabelShort(unit)
-                  const linePrice = resolveLineUnitPrice(item)
-                  const caption = unitPriceCaption(unit)
-                  return (
-                    <div
-                      key={`${item.product.id}::${unit}::${item.quality ?? 'A'}`}
-                      className="flex items-center gap-3"
-                    >
-                      <div className="relative w-12 h-12 bg-gray-100 rounded-lg overflow-hidden flex-shrink-0">
-                        <Image
-                          src={item.product.image || item.product.image_url || '/placeholder-product.svg'}
-                          alt={item.product.name}
-                          fill
-                          className="object-cover"
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">
-                          {item.product.name}
-                          {unitSuffix && (
-                            <span className="ml-1 text-[11px] text-primary-700 font-semibold">
-                              ({unitSuffix})
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-xs text-gray-500 inline-flex items-baseline gap-1 flex-wrap">
-                          {item.quantity} x {formatPriceShort(linePrice)}
-                          {unit === 'full' ? (
-                            <span className="text-[10px] text-gray-500">
-                              {formatProductUnitSuffix(item.product.unit)}
-                            </span>
-                          ) : (
-                            caption && (
-                              <span className="text-[10px] text-primary-700 font-medium">
-                                {caption}
-                              </span>
-                            )
-                          )}
-                        </p>
-                      </div>
-                      <p className="text-sm font-medium">
-                        {formatPriceShort(linePrice * item.quantity)}
-                      </p>
-                    </div>
-                  )
-                })}
-              </div>
+              <CheckoutItems items={items} />
 
               {/* Coupon */}
               <CouponBox
