@@ -38,6 +38,7 @@ export interface AdminNotification {
     | 'rider:task_failed'
     | 'rider:sync_issue'
     | 'rider:arrived'
+    | 'rider:cash_hand_in'
     | 'reconciliation:alert'
     | 'job:failed';
   title: string;
@@ -110,6 +111,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   // orders.view gets no order notices. A ref: a role change must not reconnect.
   const seesOrders = useRef(false);
   seesOrders.current = hasPermission(user?.permissions, 'orders.view');
+  const receivesCash = useRef(false);
+  receivesCash.current = hasPermission(user?.permissions, 'finance.rider_cash.receive');
   const queryClient = useQueryClient();
   const [notifications, setNotifications] = useState<AdminNotification[]>(() => loadStored());
   const [isSocketConnected, setIsSocketConnected] = useState(false);
@@ -398,6 +401,24 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       toast(item.message, { icon: <Bell className="w-4 h-4 text-green-600" />, duration: 6000 });
     };
 
+    // A rider says he handed cash in — someone who may receive it has to count it.
+    const refreshRiderCash = () => {
+      for (const key of ['rider-cash-waiting', 'rider-cash', 'rider-stats', 'badge-counts']) queryClient.invalidateQueries({ queryKey: [key] });
+    };
+    const handleCashHandIn = (data: Record<string, unknown>) => {
+      if (!receivesCash.current) return;
+      const item = buildNotification(
+        'rider:cash_hand_in',
+        { ...data, link: '/admin/riders-hub' },
+        'Rider handed in cash',
+        'A rider says he handed in cash — count it and confirm'
+      );
+      pushNotification(item);
+      playNotificationSound();
+      toast(`${item.message} — count it and confirm`, { icon: <Bell className="w-4 h-4 text-amber-500" />, duration: 10000 });
+      refreshRiderCash();
+    };
+
     let wasConnected = false;
     const handleConnection = (connected: boolean) => {
       setIsSocketConnected(connected);
@@ -406,6 +427,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['orders'] });
         queryClient.invalidateQueries({ queryKey: ['restaurant-orders'] });
         queryClient.invalidateQueries({ queryKey: ['badge-counts'] });
+        queryClient.invalidateQueries({ queryKey: ['rider-cash-waiting'] });
       }
       wasConnected = wasConnected || connected;
     };
@@ -422,6 +444,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       onSocketEvent('rider:task_failed', handleRiderTaskFailed);
       onSocketEvent('rider:sync_issue', handleRiderSyncIssue);
       onSocketEvent('rider:arrived', handleRiderArrived);
+      onSocketEvent('rider:cash_hand_in', handleCashHandIn);
+      onSocketEvent('rider:cash_hand_in_closed', refreshRiderCash);
       onSocketEvent('reconciliation:alert', handleReconciliationAlert);
       onSocketEvent('job:failed', handleJobFailed);
 
@@ -443,6 +467,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       offSocketEvent('rider:task_failed', handleRiderTaskFailed);
       offSocketEvent('rider:sync_issue', handleRiderSyncIssue);
       offSocketEvent('rider:arrived', handleRiderArrived);
+      offSocketEvent('rider:cash_hand_in', handleCashHandIn);
+      offSocketEvent('rider:cash_hand_in_closed', refreshRiderCash);
       offSocketEvent('reconciliation:alert', handleReconciliationAlert);
       offSocketEvent('job:failed', handleJobFailed);
       flashTimers.forEach((t) => clearTimeout(t));

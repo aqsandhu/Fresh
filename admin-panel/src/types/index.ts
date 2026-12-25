@@ -262,17 +262,6 @@ export interface RiderTaskRow {
   attaStatus?: string | null;
 }
 
-export interface RiderCashSettlement {
-  id: string;
-  amount: number;
-  status: 'received' | 'void' | string;
-  note?: string | null;
-  receivedAt: string;
-  receivedByName?: string | null;
-  orderCount: number;
-  attaCount?: number;
-}
-
 export interface RiderFeedback {
   reviews: Array<{
     id: string;
@@ -527,6 +516,8 @@ export interface RiderStats {
     paymentPending: number;
     pendingOrders?: number;
     pendingAtta?: number;
+    /** Delivery time of the oldest cash he still holds. */
+    oldestPendingAt?: string | null;
   };
   /** Dedicated pay for urgent (no-slot) orders; null = not set. */
   urgentDeliveryCharge?: number | null;

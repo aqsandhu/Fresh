@@ -44,6 +44,17 @@ function findings(summary: ReconciliationSummary | undefined): { level: 'high' |
   for (const o of summary.ocp?.overdue || []) {
     out.push({ level: 'medium', text: `Collection point ${o.name} is holding ${rs(o.due)} cash for more than the allowed days.` });
   }
+  for (const d of summary.riderCash?.differences || []) {
+    out.push({
+      level: 'high',
+      text: d.status === 'rejected'
+        ? `Rider ${d.rider} says he handed in ${rs(d.declared)}; ${d.receivedByName || 'the office'} says no cash was given${d.note ? ` (“${d.note}”)` : ''}.`
+        : `Rider ${d.rider} declared ${rs(d.declared)}, ${d.receivedByName || 'the office'} received ${rs(d.received)} — difference ${rs(Math.abs(Number(d.difference) || 0))}${d.note ? ` (“${d.note}”)` : ''}.`,
+    });
+  }
+  for (const m of summary.riderCash?.mismatches || []) {
+    out.push({ level: 'high', text: `Cash received from rider ${m.rider} (${rs(m.received)}) does not match the deliveries it covers (${rs(m.lines)}) — the records were changed outside the app.` });
+  }
   for (const r of summary.integrity || []) {
     const what = r.rule === 'products_stock_nonnegative' ? 'stock can never be negative'
       : r.rule === 'orders_total_adds_up' ? 'an order total must add up' : 'paid amount can never exceed the order total';
@@ -203,7 +214,7 @@ function CountsTab() {
   );
 }
 
-const RESOURCES = ['', 'orders', 'products', 'stock', 'riders', 'coupons', 'complaints', 'settings', 'categories', 'customers', 'ocp', 'restaurants'];
+const RESOURCES = ['', 'orders', 'products', 'stock', 'riders', 'rider_cash', 'coupons', 'complaints', 'settings', 'categories', 'customers', 'ocp', 'restaurants'];
 
 /** Only the fields that actually changed (old → new). */
 function changes(row: AuditLogRow): string {
@@ -251,7 +262,7 @@ function AuditTab() {
                   <span className="text-gray-500 whitespace-nowrap">{when(r.createdAt)}</span>
                   <span className="font-medium text-gray-900">{r.adminName || 'Unknown admin'}</span>
                   <span className="font-mono text-xs bg-gray-100 rounded px-1.5 py-0.5">{r.action}</span>
-                  {r.status === 'failed' && <span className="text-xs text-red-600">failed: {r.errorMessage}</span>}
+                  {r.status === 'failed' && <span className="text-xs text-red-600">{r.resource === 'rider_cash' ? r.errorMessage : `failed: ${r.errorMessage}`}</span>}
                 </div>
                 {changes(r) && <p className="text-xs text-gray-600 mt-1 break-all">{changes(r)}</p>}
               </li>

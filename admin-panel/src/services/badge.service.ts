@@ -9,6 +9,8 @@ export interface BadgeCounts {
   restaurantRequests: number;
   /** Entries waiting for this admin's approval (J1). */
   approvals?: number;
+  /** Riders' cash hand-ins waiting to be counted (only for who may receive). */
+  riderCashHandIns?: number;
 }
 
 export const badgeService = {

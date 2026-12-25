@@ -118,6 +118,34 @@ describe('incoming events', () => {
   });
 });
 
+describe('a rider hands in cash', () => {
+  const event = { riderId: 'r1', declared: 1500, message: 'Bilal says he handed in Rs 1,500' };
+
+  it('who may receive it is alerted, and the waiting list and badge refresh', async () => {
+    mockAuth.user = { permissions: ['finance.rider_cash.receive'] };
+    const qc = useQueryClient();
+    renderProvider();
+    await ready();
+    fire('rider:cash_hand_in', event);
+    expect(items()[0]).toHaveTextContent('Rider handed in cash|Bilal says he handed in Rs 1,500');
+    expect(items()[0]).toHaveAttribute('data-link', '/admin/riders-hub');
+    expect(socketSvc.playNotificationSound).toHaveBeenCalled();
+    expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['rider-cash-waiting'] });
+    expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['badge-counts'] });
+    // closed by a colleague: the row goes, no second alert
+    fire('rider:cash_hand_in_closed', { riderId: 'r1', status: 'received' });
+    expect(items()).toHaveLength(1);
+  });
+
+  it('others are not disturbed', async () => {
+    renderProvider(); // orders.view only
+    await ready();
+    fire('rider:cash_hand_in', event);
+    expect(items()).toHaveLength(0);
+    expect(socketSvc.playNotificationSound).not.toHaveBeenCalled();
+  });
+});
+
 describe('a role without orders.view', () => {
   it('gets no order notices, but still the others', async () => {
     mockAuth.user = { permissions: ['reviews.view'] };

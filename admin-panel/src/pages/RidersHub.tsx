@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Layout, LayoutNestedContext } from '@/components/layout';
 import { Riders } from './Riders';
 import { RiderApplications } from './RiderApplications';
+import { WaitingHandIns } from '@/components/riders/RiderCash';
 import { useBadgeCounts } from '@/hooks/useBadgeCounts';
 import { useAuthContext } from '@/context/AuthContext';
 import { hasPermission } from '@/lib/permissions';
@@ -24,6 +25,7 @@ export const RidersHub: React.FC = () => {
 
   return (
     <Layout title="Riders" subtitle="Riders & join applications">
+      {canRiders && <WaitingHandIns />}
       {canRiders && canApplications && (
       <div className="mb-4 inline-flex rounded-lg bg-gray-100 p-1">
         <button
