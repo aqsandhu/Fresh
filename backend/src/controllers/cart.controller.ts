@@ -223,7 +223,7 @@ export const addToCart = asyncHandler(async (req: Request, res: Response) => {
     // client to send the price).
     const productResult = await client.query(
       `SELECT id, price, half_kg_price, quarter_kg_price, half_dozen_price,
-              stock_quantity, stock_status, unit_value, unit_type, city_id
+              stock_quantity, unit_value, unit_type, city_id
               ${qualityReady ? QUALITY_PRODUCT_COLS : ''}
               ${catalogV2Ready ? CATALOG_V2_CART_COLS : ''}
          FROM products
@@ -250,13 +250,13 @@ export const addToCart = asyncHandler(async (req: Request, res: Response) => {
       ? (resolveConsumerUnitPrice(product, quality, unit) ?? resolveUnitPrice(product, unit))
       : resolveUnitPrice(product, unit);
     const stockNeeded = stockUnitsNeeded(quantity, unit);
-    // Stock is per-quality (shared with restaurant). Quality A also respects the
-    // legacy out_of_stock flag; B/C rely purely on their own bucket.
+    // Stock is per-quality (shared with restaurant) and decided by the QUANTITY
+    // alone — the stock_status flag used to keep a restocked item unorderable.
     const availableStock = qualityReady
       ? qualityStock(product, quality)
       : parseFloat(String(product.stock_quantity)) || 0;
 
-    if ((quality === 'A' && product.stock_status === 'out_of_stock') || availableStock < stockNeeded) {
+    if (availableStock < stockNeeded) {
       throw new BadRequestError('Insufficient stock');
     }
 
@@ -352,7 +352,7 @@ export const syncCart = asyncHandler(async (req: Request, res: Response) => {
 
       const productResult = await client.query(
         `SELECT id, name_en, price, half_kg_price, quarter_kg_price, half_dozen_price,
-                stock_quantity, stock_status, city_id
+                stock_quantity, city_id
                 ${qualityReady ? QUALITY_PRODUCT_COLS : ''}
                 ${catalogV2Ready ? CATALOG_V2_CART_COLS : ''}
            FROM products
@@ -378,7 +378,7 @@ export const syncCart = asyncHandler(async (req: Request, res: Response) => {
         ? qualityStock(product, quality)
         : parseFloat(String(product.stock_quantity)) || 0;
 
-      if ((quality === 'A' && product.stock_status === 'out_of_stock') || availableStock < stockNeeded) {
+      if (availableStock < stockNeeded) {
         throw new BadRequestError(`Insufficient stock: ${product.name_en}`);
       }
 
@@ -448,7 +448,7 @@ export const updateCartItem = asyncHandler(async (req: Request, res: Response) =
 
     const productResult = await client.query(
       `SELECT id, price, half_kg_price, quarter_kg_price, half_dozen_price,
-              stock_quantity, stock_status, unit_value, unit_type
+              stock_quantity, unit_value, unit_type
               ${qualityReady ? QUALITY_PRODUCT_COLS : ''}
               ${catalogV2Ready ? CATALOG_V2_CART_COLS : ''}
         FROM products WHERE id = $1 AND is_active = TRUE`,
@@ -468,7 +468,7 @@ export const updateCartItem = asyncHandler(async (req: Request, res: Response) =
       ? qualityStock(product, quality)
       : parseFloat(String(product.stock_quantity)) || 0;
 
-    if ((quality === 'A' && product.stock_status === 'out_of_stock') || availableStock < stockNeeded) {
+    if (availableStock < stockNeeded) {
       throw new BadRequestError('Insufficient stock');
     }
 

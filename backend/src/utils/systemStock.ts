@@ -43,6 +43,20 @@ export interface StockMovement {
   createdBy?: string | null;
 }
 
+/**
+ * SQL to append to an `UPDATE products SET …` that changes on-hand stock, so
+ * the Quality-A `stock_status` flag follows the quantity ('' for B / C, which
+ * have no flag). `newQuantitySql` is the expression the stock column is set to
+ * — code literals only, never user input. Whether an item can be ordered is
+ * decided by the QUANTITY (cart, checkout); the flag is what the products API
+ * reports. Switching an item off on purpose is `is_active` / `consumer_enabled_*`
+ * and no stock movement touches those.
+ */
+export function stockStatusSet(stockCol: string, newQuantitySql: string): string {
+  if (stockCol !== 'stock_quantity') return '';
+  return `, stock_status = CASE WHEN ${newQuantitySql} > 0 THEN 'active'::product_status ELSE 'out_of_stock'::product_status END`;
+}
+
 /** Append one row to the system stock ledger. */
 export async function recordStockMovement(client: PoolClient, m: StockMovement): Promise<void> {
   await client.query(
