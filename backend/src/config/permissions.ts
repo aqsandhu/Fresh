@@ -80,6 +80,8 @@ export const PERMISSION_CODES = [
   'franchise.manage',
   'marketing.view',
   'marketing.manage',
+  'content.view',
+  'content.manage',
 ] as const;
 
 export type PermissionCode = (typeof PERMISSION_CODES)[number];
@@ -165,4 +167,6 @@ export const PERMISSION_CATALOGUE: PermissionCatalogueRow[] = [
   { code: 'franchise.manage',    description: 'Update / resolve franchise inquiries',      category: 'Franchise' },
   { code: 'marketing.view',      description: 'View abandoned carts and marketing settings', category: 'Marketing' },
   { code: 'marketing.manage',    description: 'Run cart reminders / update marketing settings', category: 'Marketing' },
+  { code: 'content.view',        description: 'View info, blog posts and offers',          category: 'Content' },
+  { code: 'content.manage',      description: 'Write / publish info, blog posts and offers, and choose what the app widget shows', category: 'Content' },
 ];

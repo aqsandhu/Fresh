@@ -243,7 +243,7 @@ export const updateProduct = asyncHandler(async (req: Request, res: Response) =>
            FROM audit_logs
           WHERE resource = 'products' AND resource_id = $1 AND status = 'success'
             AND created_at > NOW() - INTERVAL '24 hours'`,
-        [id]
+        [existing.rows[0].id] // the stored form: the id in the address can be written several ways
       ).catch(() => ({ rows: [] as any[] }));
       recentHigh = Object.fromEntries(priceKeys.map((k, i) => [k, parseFloat(hist.rows[0]?.[`h${i}`]) || 0]));
     }

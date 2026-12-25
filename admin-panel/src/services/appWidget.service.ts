@@ -1,46 +1,42 @@
-import { asCaughtError } from '@/lib/caughtError';
-import { api } from './api';
+import { api, unwrap } from './api';
 import type { ApiResponse } from '@/types';
 
-export interface AppWidgetSettings {
+export interface WidgetArticle {
+  id: string;
+  slug: string;
+  title: string;
+  kind: string;
+  offerEndsOn: string | null;
+  /** Customers of this city can open it now. */
+  live: boolean;
+}
+
+export interface AppWidgetForm {
   enabled: boolean;
   title: string;
   message: string;
   messageUr: string;
+  buttonText: string;
+  articleId: string | null;
 }
 
-function mapWidget(raw: Record<string, unknown>): AppWidgetSettings {
-  return {
-    enabled: raw.enabled !== false && raw.enabled !== 'false',
-    title: String(raw.title || ''),
-    message: String(raw.message || ''),
-    messageUr: String(raw.messageUr || raw.message_ur || ''),
-  };
+export interface AppWidgetSettings extends AppWidgetForm {
+  /** null = the general widget (all cities). */
+  cityId: string | null;
+  cityName: string | null;
+  /** false = this city has none of its own and shows the general one. */
+  hasOwn: boolean;
+  article: WidgetArticle | null;
+  /** What customers' phones show now. */
+  live: { enabled: boolean; title: string; message: string; messageUr: string; buttonText: string; link: { title: string } | null };
 }
 
+const URL = '/admin/site-settings/app-widget';
+
+/** Always the city chosen at the top (the api layer sends it); refusals are toasted there. */
 export const appWidgetService = {
-  get: async (): Promise<AppWidgetSettings> => {
-    try {
-      const response = await api.get<ApiResponse<Record<string, unknown>>>(
-        '/admin/site-settings/app-widget'
-      );
-      return mapWidget(response.data || {});
-    } catch (errorCaught: unknown) {
-      const error = asCaughtError(errorCaught);
-      throw new Error(error?.response?.data?.message || 'Failed to fetch app widget settings');
-    }
-  },
-
-  update: async (data: AppWidgetSettings): Promise<AppWidgetSettings> => {
-    try {
-      const response = await api.put<ApiResponse<Record<string, unknown>>>(
-        '/admin/site-settings/app-widget',
-        data
-      );
-      return mapWidget(response.data || {});
-    } catch (errorCaught: unknown) {
-      const error = asCaughtError(errorCaught);
-      throw new Error(error?.response?.data?.message || 'Failed to update app widget settings');
-    }
-  },
+  get: async (): Promise<AppWidgetSettings> => unwrap(await api.get<ApiResponse<AppWidgetSettings>>(URL)),
+  update: async (form: AppWidgetForm): Promise<AppWidgetSettings> => unwrap(await api.put<ApiResponse<AppWidgetSettings>>(URL, form)),
+  /** The city shows the general widget again. */
+  reset: async (): Promise<AppWidgetSettings> => unwrap(await api.delete<ApiResponse<AppWidgetSettings>>(URL)),
 };

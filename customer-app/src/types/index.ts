@@ -461,6 +461,9 @@ export type ProfileStackParamList = {
   MyComplaints: undefined;
   NewComplaint: { orderId?: string; orderNumber?: string } | undefined;
   WorkAsRider: undefined;
+  /** Info pages, blog posts and offers. */
+  Articles: undefined;
+  Article: { slug: string };
   Franchise: undefined;
   RestaurantLogin: undefined;
   RestaurantRegister: undefined;

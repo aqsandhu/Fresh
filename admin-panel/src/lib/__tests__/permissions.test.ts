@@ -124,3 +124,11 @@ describe('Dashboard follows the server rule (G12, permission sweep)', () => {
     }
   });
 });
+
+describe('Info & Blog', () => {
+  it('opens for whoever may read or write posts, and is a landing page for a writer with nothing else', () => {
+    expect(canAccessRoute('/admin/articles', ['content.view'])).toBe(true);
+    expect(canAccessRoute('/admin/articles', ['products.view'])).toBe(false);
+    expect(firstAccessibleRoute(['content.manage'])).toBe('/admin/articles');
+  });
+});

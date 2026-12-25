@@ -4,6 +4,7 @@
 // ============================================================================
 
 export * from './settings/branding';
+export * from './settings/appWidget';
 export * from './settings/banner';
 export * from './settings/delivery';
 export * from './settings/platform';

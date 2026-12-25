@@ -783,12 +783,16 @@ async function run(opts = {}) {
       ['POST', '/admin/cities', { name: `RegPlanted${TAG}`, province: 'Punjab' }, 'add a city'],
       ['PUT', '/admin/restaurants/settings', { base_charge: 1 }, 'change restaurant delivery charges'],
       ['PUT', '/admin/settings/business-hours', { hours: [{ day: 'Monday', open: '09:00', close: '21:00', is_open: true }] }, 'change business hours'],
-      ['PUT', '/admin/site-settings/app-widget', { enabled: false }, 'change the app widget'],
       ['PUT', '/admin/work-as-rider', { intro: 'Planted' }, 'change the Work as Rider page'],
     ];
     for (const [m, p, body, what] of platformWide) {
       check(`settings: a city admin cannot ${what} for every city (was 200)`, (await call(m, p, M, body)).status, 403);
     }
+    // The app widget is per city since migration 83: a city admin sets their own, never the general one.
+    const general = `select value from site_settings where key = 'app_widget_title' and city_id is null`;
+    const widgetBefore = await one(general);
+    check('settings: a city admin sets the app widget of their own city', (await call('PUT', '/admin/site-settings/app-widget', M, { title: `Reg ${TAG}` })).data?.title, `Reg ${TAG}`);
+    check('settings: …the general app widget is unchanged', await one(general), widgetBefore);
     check('settings: …no city was planted', Number(await one(`select count(*) from service_cities where name = $1`, [`RegPlanted${TAG}`])), 0);
     check('settings: …restaurant charge unchanged', await one(`select value from site_settings where key = 'restaurant_delivery_base_charge' and city_id is null`), before);
     check('settings: business hours with no list are refused (they were wiped and the page broke)', (await call('PUT', '/admin/settings/business-hours', A, {})).status, 400);

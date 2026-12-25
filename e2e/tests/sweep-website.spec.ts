@@ -11,7 +11,7 @@ test.skip(!process.env.SWEEP, 'screen sweep runs on demand (SWEEP=1)');
 const PAGES = ['/', '/products', '/search?q=tomato', '/cart', '/checkout', '/about', '/contact', '/faq', '/help', '/privacy',
   '/returns', '/shipping', '/terms', '/franchise', '/work-as-rider', '/atta-chakki', '/atta-chakki/requests', '/orders',
   '/profile', '/addresses', '/wishlist', '/settings', '/settings/pin', '/support', '/delete-account', '/login', '/register',
-  '/restaurant', '/restaurant/login', '/restaurant/register', '/ocp/login', '/shareholder/login', '/select-city'];
+  '/restaurant', '/restaurant/login', '/restaurant/register', '/ocp/login', '/shareholder/login', '/select-city', '/blog'];
 const BAD_TEXT = /\bNaN\b|\bundefined\b|Invalid Date|\[object Object\]/;
 
 async function sweep(page: Page, label: string): Promise<string[]> {

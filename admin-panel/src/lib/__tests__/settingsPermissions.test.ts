@@ -10,6 +10,12 @@ import {
   canUpdateWhatsappSettings,
 } from '@/lib/settingsPermissions';
 
+it('the app widget tab: content or banner rights, the same as the server', () => {
+  expect(canUpdateSettingsTab(['content.manage'], 'appwidget')).toBe(true);
+  expect(canViewSettingsTab(['content.view'], 'appwidget')).toBe(true);
+  expect(canUpdateSettingsTab(['content.view'], 'appwidget')).toBe(false);
+});
+
 describe('canViewSettingsTab / canUpdateSettingsTab', () => {
   it('grants a tab via its granular view code', () => {
     expect(canViewSettingsTab(['settings.delivery.view'], 'delivery')).toBe(true);

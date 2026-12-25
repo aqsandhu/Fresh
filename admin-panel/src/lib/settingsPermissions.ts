@@ -38,8 +38,8 @@ const TAB_VIEW: Record<SettingsTabId, string[]> = {
   favicon: ['settings.favicon.view', 'settings.favicon.update', 'settings.view', 'settings.update'],
   // Same codes the server checks on /site-settings/whatsapp-order (G12).
   whatsapp: ['settings.view', 'settings.update', 'settings.banner.view', 'settings.banner.update'],
-  // App widget content is managed like the banner (global marketing copy).
-  appwidget: ['settings.banner.view', 'settings.banner.update', 'settings.view', 'settings.update'],
+  // App widget: per city, by whoever may write info pages or the banner.
+  appwidget: ['content.view', 'content.manage', 'settings.banner.view', 'settings.banner.update', 'settings.view', 'settings.update'],
 };
 
 const TAB_UPDATE: Record<SettingsTabId, string[]> = {
@@ -52,7 +52,7 @@ const TAB_UPDATE: Record<SettingsTabId, string[]> = {
   brand: ['settings.brand.update', 'settings.update'],
   favicon: ['settings.favicon.update', 'settings.update'],
   whatsapp: ['settings.update', 'settings.banner.update'],
-  appwidget: ['settings.banner.update', 'settings.update'],
+  appwidget: ['content.manage', 'settings.banner.update', 'settings.update'],
 };
 
 export function canViewSettingsTab(

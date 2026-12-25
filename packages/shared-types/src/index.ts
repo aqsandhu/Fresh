@@ -73,9 +73,8 @@ export type TaskStatus = 'assigned' | 'in_progress' | 'completed' | 'cancelled' 
 
 /**
  * Notification event categories.
- * Values matching the SQL `notification_type` enum (database/schema.sql +
- * migration 48): 'order_placed' … 'system', 'order_amount_updated',
- * 'reconciliation_alert'. The last four values ('order_update',
+ * Values matching the SQL `notification_type` enum (database/schema.sql):
+ * 'order_placed' … 'job_failed'. The last four values ('order_update',
  * 'rider_arrived', 'atta_update', 'general') are client-side display categories
  * used by the apps — they are NOT in the SQL enum and must not be inserted
  * into the notifications table.
@@ -93,7 +92,7 @@ export type NotificationType =
   | 'promotion'
   | 'system'
   | 'order_amount_updated'
-  | 'reconciliation_alert'
+  | 'reconciliation_alert' | 'job_failed'
   // Client-side only (not in the SQL enum — see comment above):
   | 'order_update'
   | 'rider_arrived'
@@ -826,3 +825,4 @@ export * from './apiFields';
 export * from './portalApi';
 export * from './apiRows';
 export * from './placeOrderOnce';
+export * from './articleBody';

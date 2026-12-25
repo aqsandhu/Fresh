@@ -27,8 +27,8 @@ beforeEach(() => {
 })
 
 describe('which pages the server draws', () => {
-  it('the shop window only', () => {
-    for (const p of ['/', '/products', '/product/aloo', '/category/sabzi']) expect(isServerRenderedPath(p)).toBe(true)
+  it('the shop window and the info / blog pages only', () => {
+    for (const p of ['/', '/products', '/product/aloo', '/category/sabzi', '/blog', '/blog/palak']) expect(isServerRenderedPath(p)).toBe(true)
     for (const p of ['/cart', '/checkout', '/orders', '/profile', '/login', '/restaurant/shop', '/productsX']) expect(isServerRenderedPath(p)).toBe(false)
   })
 })

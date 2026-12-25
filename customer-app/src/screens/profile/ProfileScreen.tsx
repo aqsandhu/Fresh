@@ -253,6 +253,13 @@ export const ProfileScreen: React.FC = () => {
         ]
       : []),
     {
+      icon: 'article',
+      title: 'Info & Blog',
+      subtitle: 'Offers, information and blog posts',
+      onPress: () => navigation.navigate('Articles'),
+      showArrow: true,
+    },
+    {
       icon: 'two-wheeler',
       title: 'Work as a Rider',
       subtitle: 'Join our delivery team',

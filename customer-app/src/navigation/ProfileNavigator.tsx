@@ -22,6 +22,8 @@ import {
 } from '@screens';
 import { SelectCityScreen } from '@screens/city';
 import { StaticPageScreen } from '@screens/info/StaticPageScreen';
+import { ArticlesScreen } from '@screens/info/ArticlesScreen';
+import { ArticleScreen } from '@screens/info/ArticleScreen';
 import { FranchiseScreen } from '@screens/info/FranchiseScreen';
 import { AddAddressScreen } from '@screens/checkout/AddAddressScreen';
 import {
@@ -72,6 +74,8 @@ export const ProfileNavigator: React.FC = () => {
       <Stack.Screen name="RestaurantOrders" component={RestaurantOrdersScreen} />
       <Stack.Screen name="RestaurantProfile" component={RestaurantProfileScreen} />
       <Stack.Screen name="AddAddress" component={AddAddressScreen} />
+      <Stack.Screen name="Articles" component={ArticlesScreen} />
+      <Stack.Screen name="Article" component={ArticleScreen} />
       <Stack.Screen name="StaticPage" component={StaticPageScreen} />
     </Stack.Navigator>
   );

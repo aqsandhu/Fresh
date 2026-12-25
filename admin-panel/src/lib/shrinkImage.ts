@@ -54,4 +54,5 @@ export const IMAGE_LIMITS = {
   logo: { maxSide: 512 },
   favicon: { maxSide: 256 },
   product: { maxSide: 1200 },
+  article: { maxSide: 1600 },
 } satisfies Record<string, ShrinkOptions>;

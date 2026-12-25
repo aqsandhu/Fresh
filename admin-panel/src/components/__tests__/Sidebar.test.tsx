@@ -1,7 +1,8 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { Sidebar } from '@/components/layout/Sidebar';
+import { Sidebar } from '@/components/layout/Sidebar';
+
 import { ROUTER_FUTURE } from '@/lib/routerFuture';
 
 const mockLogout = jest.fn();
@@ -98,6 +99,7 @@ describe('Sidebar', () => {
       'Coupons Used',
       'Reviews',
       'Complaints',
+      'Info & Blog',
       'User Tips',
       'Settings',
     ];

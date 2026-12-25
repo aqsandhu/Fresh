@@ -292,6 +292,19 @@ function resolveRequiredPermissions(
       ? ['settings.banner.view', 'settings.banner.update', 'settings.view', 'settings.update']
       : ['settings.banner.update', 'settings.update'];
   }
+  // The app's home-screen widget: shop-front text like the banner, and the
+  // people who write the offers choose which one it shows. The panel offered
+  // the tab on the banner codes while this route asked for settings.* only,
+  // so a city admin got the tab and then a refusal.
+  if (p === '/site-settings/app-widget') {
+    return m === 'GET'
+      ? ['content.view', 'content.manage', 'settings.banner.view', 'settings.banner.update', 'settings.view', 'settings.update']
+      : ['content.manage', 'settings.banner.update', 'settings.update'];
+  }
+  // Info, blog posts and offers (migration 83).
+  if (p === '/articles' || p.startsWith('/articles/')) {
+    return m === 'GET' ? ['content.view', 'content.manage'] : ['content.manage'];
+  }
   if (p.startsWith('/settings') || p.startsWith('/site-settings')) {
     return m === 'GET'
       ? ['settings.view', 'settings.update']

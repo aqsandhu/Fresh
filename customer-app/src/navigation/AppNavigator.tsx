@@ -18,6 +18,7 @@ import { CartNavigator } from './CartNavigator';
 import { SelectCityScreen } from '@screens/city';
 import { navigationRef, getPendingRedirect, clearPendingRedirect, navigateRoot } from './navigationUtils';
 import { useSavedCartSync } from '@/hooks/useSavedCartSync';
+import { useArticleLinks, useHomeWidget } from './widgetHooks';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -28,6 +29,9 @@ const RootNavigator: React.FC = () => {
   useSavedCartSync();
   const prevAuth = useRef(isAuthenticated);
   const [bootstrapped, setBootstrapped] = React.useState(false);
+  const inShop = isReady && bootstrapped && Boolean(selectedCityId);
+  useArticleLinks(inShop);
+  useHomeWidget(inShop ? selectedCityId : null);
 
   useEffect(() => {
     const checkAuth = async () => {

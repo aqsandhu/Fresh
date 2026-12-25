@@ -44,6 +44,7 @@ const Roles = React.lazy(() => import('@/pages/Roles').then((m) => ({ default: m
 const CouponsUsed = React.lazy(() => import('@/pages/CouponsUsed').then((m) => ({ default: m.CouponsUsed })));
 const Reviews = React.lazy(() => import('@/pages/Reviews').then((m) => ({ default: m.Reviews })));
 const Complaints = React.lazy(() => import('@/pages/Complaints').then((m) => ({ default: m.Complaints })));
+const Articles = React.lazy(() => import('@/pages/Articles').then((m) => ({ default: m.Articles })));
 const UserTips = React.lazy(() => import('@/pages/UserTips').then((m) => ({ default: m.UserTips })));
 const RiderApplications = React.lazy(() => import('@/pages/RiderApplications').then((m) => ({ default: m.RiderApplications })));
 const Restaurants = React.lazy(() => import('@/pages/Restaurants').then((m) => ({ default: m.Restaurants })));
@@ -374,6 +375,14 @@ const AppRoutes: React.FC = () => {
         element={
           <ProtectedRoute>
             <Complaints />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/articles"
+        element={
+          <ProtectedRoute>
+            <Articles />
           </ProtectedRoute>
         }
       />

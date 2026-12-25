@@ -3,12 +3,15 @@ import HeroSection from '@/components/sections/HeroSection'
 import CategoriesSection from '@/components/sections/CategoriesSection'
 import FeaturedProductsSection from '@/components/sections/FeaturedProductsSection'
 import DeliveryInfoSection from '@/components/sections/DeliveryInfoSection'
+import LatestArticlesSection from '@/components/articles/LatestArticlesSection'
 import AppDownloadSection from '@/components/sections/AppDownloadSection'
 import { shareMetadata } from '@/lib/pageMetadata'
 import { readHomeCatalog } from '@/lib/seo/serverCatalog'
+import { readArticles } from '@/lib/seo/serverArticles'
 
 // Must match FEATURED_BATCH in FeaturedProductsSection (the browser's first request).
 const FEATURED_FIRST_BATCH = 20
+const HOME_ARTICLES = 3
 
 const HOME_TITLE = 'Fresh Bazar | Fresh Sabzi Fruit'
 const HOME_DESCRIPTION =
@@ -30,7 +33,7 @@ export const metadata: Metadata = {
 // real product and category links — for search engines, for link previews and
 // for a faster first paint. The browser then loads the customer's own city.
 export default async function HomePage() {
-  const home = await readHomeCatalog(FEATURED_FIRST_BATCH)
+  const [home, articles] = await Promise.all([readHomeCatalog(FEATURED_FIRST_BATCH), readArticles(HOME_ARTICLES)])
   const featuredRows = Array.isArray(home.featured.data) ? home.featured.data : []
   return (
     <div className="animate-fade-in">
@@ -43,6 +46,7 @@ export default async function HomePage() {
       <CategoriesSection server={{ cityId: home.cityId, categories: home.categories }} />
       <HeroSection />
       <DeliveryInfoSection />
+      <LatestArticlesSection server={articles} />
       <AppDownloadSection />
     </div>
   )

@@ -92,10 +92,11 @@ export const Settings: React.FC = () => {
     }
   }, [allowedTabs, activeTab]);
 
-  // Business hours and the app widget are one setting for every city — the
-  // server lets only the super admin change them (B28).
+  // Business hours are one setting for every city — the server lets only the
+  // super admin change them (B28). The app widget has been per city since
+  // migration 83, so a city admin edits their own.
   const canUpdate = (tab: SettingsTabId) =>
-    (tab === 'business' || tab === 'appwidget') && role !== 'super_admin' ? false : canUpdateSettingsTab(permissions, tab);
+    tab === 'business' && role !== 'super_admin' ? false : canUpdateSettingsTab(permissions, tab);
   const canEditWhatsapp = canUpdateWhatsappSettings(permissions, role);
 
   // Delivery Settings State
