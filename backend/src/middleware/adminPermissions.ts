@@ -12,6 +12,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { query } from '../config/database';
 import { ForbiddenError } from './errorHandler';
+import { plainRoutePath } from '../utils/routePath';
 
 declare global {
   namespace Express {
@@ -84,7 +85,7 @@ function resolveRequiredPermissions(
   const m = method.toUpperCase();
   // Express also accepts "/orders/x/status/" and "/orders/x/STATUS": both used
   // to miss the exact checks below and fall through to a wider permission (A8).
-  const p = path.split('?')[0].toLowerCase().replace(/\/{2,}/g, '/').replace(/(.)\/+$/, '$1');
+  const p = plainRoutePath(path);
 
   // ── Any-admin routes (profile/session/token) ──────────────────────────
   if (p === '/me') return ANY_ADMIN;
@@ -328,6 +329,14 @@ function resolveRequiredPermissions(
   return null;
 }
 
+/**
+ * A status change that names a rider also assigns that rider (the office's
+ * "out for delivery"), so it needs the assigning permission as well. Read
+ * before validation: only `rider_id` counts, the status rules drop `riderId`.
+ */
+const assignsRiderToo = (path: string, body: unknown): boolean =>
+  /^\/orders\/(bulk-status|[^/]+\/status)$/.test(plainRoutePath(path)) && Boolean((body as { rider_id?: unknown } | undefined)?.rider_id);
+
 export const enforceAdminPermissions = (
   req: Request,
   _res: Response,
@@ -352,7 +361,12 @@ export const enforceAdminPermissions = (
   // Allowlisted for any authenticated admin.
   if (required === ANY_ADMIN) return next();
 
-  if (hasAny(perms, required)) return next();
+  if (hasAny(perms, required)) {
+    if (assignsRiderToo(req.path, req.body) && !hasAny(perms, ['orders.assign_rider'])) {
+      return next(new ForbiddenError('You do not have permission to give an order to a rider'));
+    }
+    return next();
+  }
 
   next(new ForbiddenError('You do not have permission to perform this action'));
 };

@@ -51,6 +51,8 @@ import { Request, Response, NextFunction } from 'express';
 import { query } from '../config/database';
 import logger from '../utils/logger';
 import { reportJobFailure } from '../utils/jobAlerts';
+import { plainRoutePath, recordId } from '../utils/routePath';
+import { valuesBefore } from './auditBefore';
 
 /**
  * Audit log entry structure
@@ -74,30 +76,14 @@ export interface AuditLogEntry {
   errorMessage?: string;
 }
 
-/**
- * The record id in a path segment, in the one form ids are stored in. Postgres
- * also reads a uuid in capitals, percent-encoded, without hyphens or in braces,
- * so such a request changes the record — it must be logged under its real id.
- */
-const recordId = (segment: string): string | undefined => {
-  let s = segment;
-  try {
-    s = decodeURIComponent(segment);
-  } catch {
-    /* not encoded text */
-  }
-  s = s.trim().toLowerCase();
-  if (/^\d+$/.test(s)) return s;
-  const hex = s.replace(/^\{|\}$/g, '').replace(/-/g, '');
-  if (!/^[0-9a-f]{32}$/.test(hex)) return undefined;
-  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-};
-
 /** An address INET accepts, or null: a wrong one would lose the whole entry. */
 const cleanIp = (raw: unknown): string | null => {
   const ip = String(raw ?? '').split(',')[0].trim().split('%')[0];
   return net.isIP(ip) ? ip : null;
 };
+
+/** The address as Express matches it, however it was typed: "/PRODUCTS/<id>/" used to be another resource without an old value. */
+const requestPath = (req: Request): string => plainRoutePath(String(req.path || req.route?.path || ''));
 
 /**
  * Extract resource name and ID from request path
@@ -111,8 +97,7 @@ const extractResourceInfo = (req: Request): { resource: string; resourceId?: str
   // stored with resource = "unknown" (or the record's own id), no
   // resource_id and — because the table lookup keys on the resource — never
   // an old value. Parse the path itself instead.
-  const path: string = String(req.path || req.route?.path || '');
-  const segments: string[] = path.split('/').filter(Boolean);
+  const segments: string[] = requestPath(req).split('/').filter(Boolean);
   const isId = (seg: string) => recordId(seg) !== undefined;
 
   const adminIndex = segments.indexOf('admin');
@@ -133,7 +118,7 @@ const extractResourceInfo = (req: Request): { resource: string; resourceId?: str
  */
 const buildActionName = (req: Request): string => {
   const method = req.method;
-  const path = req.route?.path || req.path || 'unknown';
+  const path = req.route?.path || requestPath(req) || 'unknown';
   return `${method} ${path}`;
 };
 
@@ -141,7 +126,8 @@ const buildActionName = (req: Request): string => {
 // new_pin, newPin and new-pin are one name.
 const SECRET_PARTS = [
   'password', 'passwd', 'token', 'secret', 'apikey', 'privatekey', 'authorization', 'cookie',
-  'creditcard', 'cardnumber', 'cvv', 'cnic', 'bankaccount', 'otp', 'pinhash', 'codehash', 'verificationcode',
+  'creditcard', 'cardnumber', 'cvv', 'cnic', 'licensenumber', 'licenseimage', 'bankaccount',
+  'otp', 'pinhash', 'codehash', 'verificationcode',
 ];
 // "pin" inside a word would also hide e.g. "shipping_address", so PIN names are matched whole.
 const SECRET_KEYS = new Set(['pin', 'newpin', 'oldpin', 'currentpin', 'confirmpin', 'pincode', 'iban', 'accountnumber']);
@@ -247,31 +233,6 @@ const sentData = (req: Request, before: unknown): unknown => {
   return files.length ? { ...(body as object | undefined), uploaded_files: files } : body;
 };
 
-/** Record name in the path → its table, for keeping the values from before the change. */
-const OLD_VALUE_TABLES: Record<string, string> = {
-  orders: 'orders',
-  products: 'products',
-  riders: 'riders',
-  categories: 'categories',
-  'atta-requests': 'atta_requests',
-  cities: 'service_cities',
-  articles: 'articles',
-  coupons: 'coupons',
-  restaurants: 'restaurants',
-  workers: 'workers',
-  shareholders: 'shareholders',
-  baskets: 'baskets',
-  'delivery-zones': 'delivery_zones',
-  'service-areas': 'service_areas',
-  complaints: 'complaints',
-  reviews: 'reviews',
-  tips: 'user_tips',
-  ocp: 'order_collection_points',
-  roles: 'admin_roles',
-  users: 'users',
-  // Customers are left out on purpose: deleting one must not keep a copy here.
-};
-
 /** Long enough for any handler still working after the connection was cut. */
 const LOST_CONNECTION_MS = 60_000;
 
@@ -314,16 +275,9 @@ export const auditLogger = (options?: { optional?: boolean }) => {
     const bodyBefore = req.body;
 
     // The record as it is before the change (or before it is deleted).
-    let oldData: unknown = null;
-    const tableName = Object.prototype.hasOwnProperty.call(OLD_VALUE_TABLES, resource) ? OLD_VALUE_TABLES[resource] : undefined;
-    if (resourceId && tableName) {
-      try {
-        oldData = (await query(`SELECT * FROM ${tableName} WHERE id = $1 LIMIT 1`, [resourceId])).rows[0] ?? null;
-      } catch (fetchError) {
-        // Non-fatal: continue without old data
-        logger.warn('Could not read the old values for the audit log', { resource, resourceId, error: (fetchError as Error)?.message });
-      }
-    }
+    const oldData = await valuesBefore(req.method, requestPath(req), {
+      body: req.body, cityId: req.cityScope?.cityId ?? null, userId: adminId,
+    });
 
     let responseStatus: AuditLogEntry['status'] = 'success';
     let errorMessage: string | undefined;

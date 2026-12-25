@@ -143,3 +143,23 @@ describe('edit rights include reading the same data (G12)', () => {
     expect(run('PUT', '/settings/delivery', ['settings.delivery.view'])).toBeInstanceOf(ForbiddenError);
   });
 });
+
+describe('a status change that also names a rider', () => {
+  const update = ['orders.update'];
+  const body = { status: 'out_for_delivery', rider_id: '0ddd2483-44c8-4514-a0a7-fd1453d219b6' };
+
+  it.each(['/orders/abc/status', '/orders/bulk-status', '/ORDERS/abc/STATUS/', '/Orders/Bulk-Status'])('%s needs orders.assign_rider too', (path) => {
+    expect(run('PUT', path, update, body)).toBeInstanceOf(ForbiddenError);
+    expect(run('PUT', path, [...update, 'orders.assign_rider'], body)).toBeUndefined();
+    expect(run('PUT', path, ['*'], body)).toBeUndefined();
+  });
+
+  it('assigning alone does not allow the status change', () => {
+    expect(run('PUT', '/orders/abc/status', ['orders.assign_rider'], body)).toBeInstanceOf(ForbiddenError);
+  });
+
+  it('without a rider orders.update is enough', () => {
+    expect(run('PUT', '/orders/abc/status', update, { status: 'out_for_delivery' })).toBeUndefined();
+    expect(run('PUT', '/orders/bulk-status', update, { status: 'confirmed', rider_id: null })).toBeUndefined();
+  });
+});
