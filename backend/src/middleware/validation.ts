@@ -67,6 +67,12 @@ const formatJoiErrors = (error: JoiValidationError): { field: string; message: s
   });
 };
 
+/**
+ * A rider's number: only that it is there. The rider app sends digits only
+ * (923001234567) — the handler normalises it and refuses an impossible one (400).
+ */
+const riderPhone = Joi.string().trim().min(10).max(20);
+
 // Auth validation schemas
 export const authSchemas = {
   sendOtp: Joi.object({
@@ -102,21 +108,22 @@ export const authSchemas = {
     password: Joi.string().required(),
   }),
 
-  // Rider app sign-in: only that both are there (the rider app sends digits
-  // only, e.g. 923001234567 — the handler normalises the number). A missing
-  // phone used to throw inside the handler → 500 (G37).
+  // Rider app sign-in: only that both are there. A missing phone used to throw
+  // inside the handler → 500 (G37).
   riderLogin: Joi.object({
-    phone: Joi.string().trim().min(10).max(20).required(),
+    phone: riderPhone.required(),
     password: Joi.string().max(200).required(),
   }),
 
   // Rider password reset by one-time code (only live while real codes are sent).
+  // The number in every form the sign-in takes: "Forgot password?" sends the
+  // one typed there.
   riderForgotStart: Joi.object({
-    phone: commonSchemas.phone.required(),
+    phone: riderPhone.required(),
     channel: Joi.string().valid('whatsapp', 'sms'),
   }),
   riderForgotReset: Joi.object({
-    phone: commonSchemas.phone.required(),
+    phone: riderPhone.required(),
     code: otpCodeField,
     newPassword: Joi.string().min(8).max(128).required().messages({
       'string.min': 'Password must be at least 8 characters',

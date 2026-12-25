@@ -38,7 +38,7 @@ export const normalizePhoneNumber = (phone: string): string => {
 
   const normalized = '+' + cleaned;
   if (!isValidPakistaniPhone(normalized)) {
-    throw new Error('Invalid Pakistani phone number');
+    throw new BadRequestError('Invalid Pakistani phone number');
   }
 
   return normalized;

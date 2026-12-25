@@ -41,6 +41,8 @@ export interface JwtPayload {
   type?: 'refresh' | 'socket';
   /** 'admin' only on tokens from the admin sign-in (see config/jwt.ts ADMIN_SCOPE) */
   scope?: 'admin';
+  /** When the token was made (seconds) */
+  iat?: number;
 }
 
 // ---------------------------------------------------------------------------

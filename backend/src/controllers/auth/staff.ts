@@ -28,7 +28,7 @@ import {
 import logger from '../../utils/logger';
 import { loadAdminSession } from '../../utils/adminSession';
 import { stripTokensFromAuthData, isAdminCookieClient, setAdminAuthCookies } from '../../utils/authCookies';
-import { attachAuthCookies, respondAccountLocked } from './shared';
+import { attachAuthCookies, respondAccountLocked, DUMMY_PASSWORD_HASH } from './shared';
 
 /**
  * Admin login
@@ -234,14 +234,25 @@ export const riderLogin = asyncHandler(async (req: Request, res: Response) => {
     [normalizedPhone]
   );
 
-  if (result.rows.length === 0) {
-    // Count a failure so attackers can't probe for rider phone numbers for free.
-    await pinAttemptFailed(lockKey);
+  const user = result.rows[0];
+
+  // No such rider, no password set (OTP-only) and a wrong password get the same
+  // answer after the same work, and all count — nobody can find out which
+  // numbers belong to riders.
+  const isPasswordValid = await bcrypt.compare(password, user?.password_hash || DUMMY_PASSWORD_HASH);
+  if (!user?.password_hash || !isPasswordValid) {
+    const { lockedUntil } = await pinAttemptFailed(lockKey);
+    if (lockedUntil) {
+      return respondAccountLocked(res, lockedUntil);
+    }
     return unauthorizedResponse(res, 'Invalid credentials');
   }
 
-  const user = result.rows[0];
+  // Correct password — reset the brute-force counter.
+  await clearPinFailures(lockKey);
 
+  // Only now, to the rider himself: "not active / blocked / not verified" used
+  // to answer any password, telling a stranger whose number is a rider's.
   if (user.status !== 'active') {
     return unauthorizedResponse(res, 'Account is not active. Please contact support.');
   }
@@ -253,26 +264,6 @@ export const riderLogin = asyncHandler(async (req: Request, res: Response) => {
   if (user.verification_status !== 'verified') {
     return unauthorizedResponse(res, 'Rider account is not verified yet');
   }
-
-  // OTP-only accounts have password_hash = NULL — bcrypt.compare would throw.
-  if (!user.password_hash) {
-    await pinAttemptFailed(lockKey);
-    return unauthorizedResponse(res, 'Invalid credentials');
-  }
-
-  // Verify password
-  const isPasswordValid = await bcrypt.compare(password, user.password_hash);
-
-  if (!isPasswordValid) {
-    const { lockedUntil } = await pinAttemptFailed(lockKey);
-    if (lockedUntil) {
-      return respondAccountLocked(res, lockedUntil);
-    }
-    return unauthorizedResponse(res, 'Invalid credentials');
-  }
-
-  // Correct password — reset the brute-force counter.
-  await clearPinFailures(lockKey);
 
   const tokens = await issueTokenPair(user.id, user.phone, user.role);
   attachAuthCookies(res, tokens);

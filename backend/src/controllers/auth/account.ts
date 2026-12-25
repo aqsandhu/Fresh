@@ -550,16 +550,17 @@ export const deleteAccount = asyncHandler(async (req: Request, res: Response) =>
     const row = own.rows[0];
     if (!row) return unauthorizedResponse(res, 'Authentication required');
     if (row.pin_hash) {
+      // No PIN in the request is a question, not a wrong try: ask before counting.
+      const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+      if (!/^\d{4}$/.test(pin)) {
+        return errorResponse(res, 'Enter your 4-digit PIN to delete your account.', 400);
+      }
       // B39: the attempt is reserved (counted) before the check — guesses sent
       // at the same moment cannot get past the lock.
       const lockState = await reservePinAttempt(row.phone);
       if (!lockState.allowed) {
         res.setHeader('Retry-After', String(Math.ceil((lockState.lockedUntil - Date.now()) / 1000)));
         return errorResponse(res, 'Too many failed PIN attempts. Try again later.', 429);
-      }
-      const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
-      if (!/^\d{4}$/.test(pin)) {
-        return errorResponse(res, 'Enter your 4-digit PIN to delete your account.', 400);
       }
       if (!(await bcrypt.compare(pin, row.pin_hash))) {
         const { lockedUntil } = await pinAttemptFailed(row.phone);

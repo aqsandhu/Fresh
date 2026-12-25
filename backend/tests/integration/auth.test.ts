@@ -181,6 +181,13 @@ describe('POST /api/auth/delete-account', () => {
       expect(mockWithTransaction).not.toHaveBeenCalled();
     });
 
+    it('asking without a PIN is not a wrong try: six times, and the right PIN still works', async () => {
+      withPin();
+      for (let i = 0; i < 6; i++) expect((await del({})).status).toBe(400);
+      mockWithTransaction.mockImplementationOnce((async (cb: any) => cb({ query: jest.fn(async () => ok([], 'UPDATE')) })) as never);
+      expect((await del({ pin: '4826' })).status).toBe(200);
+    });
+
     it('is not deleted with a wrong PIN (400, not 401 — the apps log out on 401)', async () => {
       withPin();
       const res = await del({ pin: '0000' });

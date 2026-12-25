@@ -8,8 +8,9 @@
 // fresh set of tries. They now live in Postgres (migration 77:
 // auth_lockouts, rate_limit_hits) — the database the app already has.
 //
-// Order: Redis (REDIS_URL) → Postgres → server memory (only while the tables
-// are missing or the database call fails; the limit never switches off).
+// Order: Redis (REDIS_URL) → Postgres → server memory (while the tables are
+// missing; the rate limits also while a database call fails). The per-account
+// lockout refuses the try instead (503) when Postgres does not answer.
 //
 // The unit-test run (NODE_ENV=test) mocks the database module, so it keeps
 // the memory store unless a test opts in. AUTH_STATE_STORE=memory forces the

@@ -47,6 +47,8 @@ export const PIN_BCRYPT_ROUNDS = 10;
 // exist, so "user not found" costs the same CPU time as "wrong credential"
 // (timing-side-channel account enumeration). Never matched intentionally.
 export const DUMMY_PIN_HASH = '$2b$10$C6UzMDM.H6dfI/f/IKcEeO7ZB8m4n6Q8l0t2u4v6w8x0y2a4c6e8g';
+// The same for the password sign-ins, whose hashes are SALT_ROUNDS (12) strong.
+export const DUMMY_PASSWORD_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEeO7ZB8m4n6Q8l0t2u4v6w8x0y2a4c6e8g';
 
 // ============================================================================
 // STAFF ACCOUNTS ON THE CUSTOMER SIGN-IN (security check S1, 8 Dec 2026)

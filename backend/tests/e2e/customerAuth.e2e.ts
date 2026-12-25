@@ -199,4 +199,91 @@ suite('customer sign-in on a real database', () => {
     await post('/auth/logout', { refreshToken: second.refreshToken, pushToken });
     expect((await row(second.phone)).device_tokens).toEqual([]);
   });
+
+  it('Change PIN: a wrong current PIN is counted and locked like a wrong sign-in, and never signs out (401)', async () => {
+    const c = await signUp();
+    const change = (current: string) => post('/auth/set-pin', { pin: '7391', current_pin: current }, c.token);
+    expect((await post('/auth/set-pin', { pin: '7391' }, c.token)).status).toBe(400); // no PIN sent: not a try
+    for (const left of ['4 tries', '3 tries', '2 tries', '1 try']) {
+      const r = await change('9999');
+      expect(r.status).toBe(403);
+      expect(r.body.message).toBe(`Current PIN is incorrect. (${left} left)`);
+    }
+    const locked = await change('9999');
+    expect(locked.status).toBe(429);
+    expect(Number(locked.headers['retry-after'])).toBeGreaterThan(0);
+    expect((await change('4826')).status).toBe(429); // the right one waits too
+    expect((await post('/auth/verify-pin', { phone: c.phone, pin: '4826' })).status).toBe(429); // one count for both
+    expect((await row(c.phone)).pin_hash).toBeTruthy();
+
+    // a right current PIN clears the count
+    const d = await signUp();
+    for (let i = 0; i < 4; i++) await post('/auth/set-pin', { pin: '7391', current_pin: '9999' }, d.token);
+    expect((await post('/auth/set-pin', { pin: '7391', current_pin: '4826' }, d.token)).status).toBe(200);
+    expect((await post('/auth/verify-pin', { phone: d.phone, pin: '9999' })).body.message).toContain('4 tries left');
+  });
+
+  it('deleting without sending a PIN is not a wrong try', async () => {
+    const c = await signUp();
+    for (let i = 0; i < 6; i++) expect((await post('/auth/delete-account', {}, c.token)).status).toBe(400);
+    expect((await post('/auth/verify-pin', { phone: c.phone, pin: '4826' })).status).toBe(200);
+  });
+
+  it('a new PIN (changed or forgotten) stops the notifications of every phone; the phone in use comes back', async () => {
+    const mine = 'ExponentPushToken[mine]';
+    const other = 'ExponentPushToken[other]';
+    for (const how of ['change', 'forgot'] as const) {
+      const c = await signUp();
+      await db.query(`UPDATE users SET device_tokens = $2, pin_set_at = NOW() - INTERVAL '1 day' WHERE id = $1`, [c.id, [mine, other]]);
+      await new Promise((r) => setTimeout(r, 1100)); // tokens carry whole seconds
+      if (how === 'change') {
+        expect((await post('/auth/set-pin', { pin: '7391', current_pin: '4826' }, c.token)).status).toBe(200);
+      } else {
+        await sendCode(c.phone, '551122');
+        expect((await post('/auth/reset-pin', { phone: c.phone, code: '551122', newPin: '7391' })).status).toBe(200);
+      }
+      expect((await row(c.phone)).device_tokens ?? []).toEqual([]);
+      // The other phone's old access token lives on for some minutes: it may
+      // not put itself back, and it cannot renew the session either.
+      expect((await post('/notifications/register', { token: other }, c.token)).status).toBe(401);
+      expect((await post('/auth/refresh', { refreshToken: c.refreshToken })).status).toBe(401);
+      const again = await post('/auth/verify-pin', { phone: c.phone, pin: '7391' });
+      expect((await post('/notifications/register', { token: mine }, again.body.data.tokens.accessToken)).status).toBe(200);
+      expect((await row(c.phone)).device_tokens).toEqual([mine]);
+    }
+  });
+
+  it('choosing a FIRST PIN leaves the phone on the list', async () => {
+    const phone = newPhone();
+    await sendCode(phone, '482193');
+    const reg = await post('/auth/verify-register', { phone, code: '482193', full_name: 'New Here' });
+    const token = reg.body.data.tokens.accessToken as string;
+    await post('/notifications/register', { token: 'ExponentPushToken[first]' }, token);
+    await post('/auth/set-pin', { pin: '4826' }, token);
+    expect((await row(phone)).device_tokens).toEqual(['ExponentPushToken[first]']);
+  });
+
+  it('the lock table does not answer: "try again" (503), no free try, the lock stays, the right PIN is not blamed', async () => {
+    const c = await signUp();
+    const realQuery = db.query;
+    const breakLockTable = () => jest.spyOn(db, 'query').mockImplementation(async (...a: unknown[]) => {
+      if (/^SELECT entry FROM auth_lockouts/.test(String(a[0]))) throw new Error('timeout');
+      return realQuery(...a);
+    });
+    let spy = breakLockTable();
+    for (const pin of ['4826', '9999']) {
+      const r = await post('/auth/verify-pin', { phone: c.phone, pin });
+      expect(r.status).toBe(503);
+      expect(r.body.message).toMatch(/try again/);
+    }
+    expect((await post('/auth/set-pin', { pin: '7391', current_pin: '4826' }, c.token)).status).toBe(503);
+    spy.mockRestore();
+    expect((await post('/auth/verify-pin', { phone: c.phone, pin: '9999' })).body.message).toContain('4 tries left');
+
+    for (let i = 0; i < 4; i++) await post('/auth/verify-pin', { phone: c.phone, pin: '9999' });
+    spy = breakLockTable();
+    expect((await post('/auth/verify-pin', { phone: c.phone, pin: '9999' })).status).toBe(503);
+    spy.mockRestore();
+    expect((await post('/auth/verify-pin', { phone: c.phone, pin: '4826' })).status).toBe(429); // still locked
+  });
 });

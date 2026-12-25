@@ -181,6 +181,29 @@ describe('sending the code', () => {
     expect(otpStore.completeOtpSend).toHaveBeenCalledWith('res-1', E164, '482913', 'sms');
   });
 
+  it('takes the number as the sign-in does (the rider app sends digits only: 923001234567)', async () => {
+    jest.spyOn(otpStore, 'verifyStoredOtp').mockResolvedValue({ success: true, message: 'ok' } as never);
+    for (const phone of ['923001234567', '0300-1234567', '+92 300 1234567']) {
+      const start = await request(app).post('/api/rider/forgot-password/start').send({ phone });
+      expect(start.status).toBe(200);
+      expect(start.body.data.phone).toBe(E164);
+      statements = [];
+      expect((await request(app).post('/api/rider/forgot-password/request').send({ phone })).status).toBe(200);
+      expect(statements[0].params).toEqual([E164]);
+      const reset = await request(app).post('/api/rider/forgot-password/reset').send({ phone, code: '482913', newPassword: 'NewPass123' });
+      expect(reset.status).toBe(200);
+      expect(otpStore.verifyStoredOtp).toHaveBeenLastCalledWith(E164, '482913');
+    }
+  });
+
+  it('a number that cannot exist gets a clean 400 on every step, never a 500', async () => {
+    for (const [step, more] of [['start', {}], ['request', {}], ['reset', { code: '482913', newPassword: 'NewPass123' }]] as const) {
+      const res = await request(app).post(`/api/rider/forgot-password/${step}`).send({ phone: '9230012345678', ...more });
+      expect(res.status).toBe(400);
+    }
+    expect(statements).toHaveLength(0);
+  });
+
   it('a malformed phone is refused before anything is looked up', async () => {
     const res = await request(app).post('/api/rider/forgot-password/start').send({ phone: '12345' });
     expect(res.status).toBeGreaterThanOrEqual(400);

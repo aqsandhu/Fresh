@@ -39,6 +39,10 @@ export const registerPushToken = asyncHandler(async (req: Request, res: Response
     return errorResponse(res, 'Invalid push token', 400);
   }
 
+  // A session from before the last PIN change may not put its phone back on the
+  // list (changing the PIN emptied it; the old access token lives on for some
+  // minutes). The 401 makes the app renew the session: a signed-out phone is
+  // refused there, the customer's own phone comes straight back.
   // Dedupe (NOT ANY) + cap at 10 tokens per user (keep the most recent): an
   // unbounded array turns every notification fan-out into an ever-growing
   // scan and invites storage abuse.
@@ -51,8 +55,10 @@ export const registerPushToken = asyncHandler(async (req: Request, res: Response
             END,
             updated_at = NOW()
       WHERE id = $1 AND status = 'active' AND deleted_at IS NULL
+        AND ($3::float8 IS NULL OR pin_set_at IS NULL
+             OR pin_set_at < to_timestamp($3::float8) + INTERVAL '1 second')
       RETURNING id`,
-    [req.user.id, token]
+    [req.user.id, token, req.user.iat ?? null]
   );
 
   if (result.rows.length === 0) {

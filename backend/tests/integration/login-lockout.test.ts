@@ -56,7 +56,7 @@ function mockAdminDb(phone: string): void {
   }) as never);
 }
 
-function mockRiderDb(phone: string): void {
+function mockRiderDb(phone: string, over: Record<string, unknown> = {}): void {
   mockQuery.mockImplementation((async (sql: unknown) => {
     const text = String(sql);
     if (text.includes('JOIN riders')) {
@@ -72,6 +72,7 @@ function mockRiderDb(phone: string): void {
           rider_id: 'rider-1',
           rider_status: 'available',
           verification_status: 'verified',
+          ...over,
         },
       ]);
     }
@@ -196,6 +197,48 @@ describe('Rider login per-account lockout', () => {
       .post('/api/rider/login')
       .send({ phone, password: PASSWORD });
     expect(correct.status).toBe(429);
+  });
+});
+
+// "Not active / blocked / not verified yet" used to answer ANY password, which
+// told a stranger whose number is a rider's.
+describe('Rider login tells the account state only after the right password', () => {
+  beforeEach(() => jest.clearAllMocks());
+  const login = (phone: string, password: string) => request(riderApp).post('/api/rider/login').send({ phone, password });
+
+  it.each([
+    ['suspended', { status: 'suspended' }, /not active/],
+    ['blocked', { verification_status: 'rejected' }, /has been blocked/],
+    ['waiting', { verification_status: 'pending' }, /not verified yet/],
+  ])('a %s rider: a wrong password gets the same answer as an unknown number', async (_name, over, reason) => {
+    const compare = jest.spyOn(bcrypt, 'compare');
+    mockQuery.mockImplementation((async () => ok([])) as never);
+    const unknown = await login(uniquePhone(), 'wrong-password');
+    expect(compare).toHaveBeenCalledTimes(1); // the same work as for a rider
+
+    const phone = uniquePhone();
+    mockRiderDb(phone, over);
+    const wrong = await login(phone, 'wrong-password');
+    expect(wrong.status).toBe(401);
+    expect(wrong.body).toEqual(unknown.body);
+
+    const right = await login(phone, PASSWORD);
+    expect(right.status).toBe(401);
+    expect(right.body.message).toMatch(reason);
+    expect(right.body.data?.tokens).toBeUndefined();
+    compare.mockRestore();
+  });
+
+  it('an unknown number is locked like a rider number', async () => {
+    const phone = uniquePhone();
+    mockQuery.mockImplementation((async () => ok([])) as never);
+    const statuses: number[] = [];
+    for (let i = 0; i < PIN_FAIL_THRESHOLD; i++) statuses.push((await login(phone, 'guess-guess')).status);
+    expect(statuses).toEqual([...Array(PIN_FAIL_THRESHOLD - 1).fill(401), 429]);
+  });
+
+  it('a number that cannot exist is the caller\'s mistake (400), not a server error', async () => {
+    expect((await login('9230012345678', 'guess-guess')).status).toBe(400);
   });
 });
 

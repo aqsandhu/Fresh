@@ -141,6 +141,8 @@ describe('PIN attempts reserved before the check (B39)', () => {
 // ============================================================================
 describe('PIN lockout in Postgres (no Redis) survives a restart', () => {
   const table = new Map<string, { entry: unknown; expiresAt: number }>();
+  /** Statements that fail now ("the database does not answer"). */
+  let down: string[] = [];
 
   /** Load pinLockout in a fresh module registry ("a new server process"). */
   function freshServer(): typeof import('@/config/pinLockout') {
@@ -150,6 +152,7 @@ describe('PIN lockout in Postgres (no Redis) survives a restart', () => {
       const db = require('@/config/database') as { query: jest.Mock };
       db.query.mockImplementation((async (sql: string, params: unknown[] = []) => {
         const text = String(sql);
+        if (text.includes('auth_lockouts') && down.some((step) => text.startsWith(step))) throw new Error('Connection terminated unexpectedly');
         const key = String(params[0]);
         if (text.startsWith('SELECT entry FROM auth_lockouts')) {
           const row = table.get(key);
@@ -173,7 +176,53 @@ describe('PIN lockout in Postgres (no Redis) survives a restart', () => {
     return mod!;
   }
 
-  beforeEach(() => table.clear());
+  beforeEach(() => { table.clear(); down = []; });
+
+  it('Postgres does not answer: the try is refused (503), not let through, and the lock stays as it was', async () => {
+    const phone = '+923001116666';
+    const srv = freshServer();
+    for (let i = 0; i < srv.PIN_FAIL_THRESHOLD; i++) await srv.reservePinAttempt(phone);
+    const { lockedUntil } = await srv.getPinLockoutState(phone);
+
+    down = ['SELECT']; // the read fails, a write would get through
+    await expect(srv.reservePinAttempt(phone)).rejects.toMatchObject({ statusCode: 503 });
+    await expect(srv.registerPinFailure(phone)).rejects.toMatchObject({ statusCode: 503 });
+    down = [];
+    expect((await srv.getPinLockoutState(phone)).lockedUntil).toBe(lockedUntil);
+    expect((await srv.reservePinAttempt(phone)).allowed).toBe(false);
+  });
+
+  it('a try that could not be written down is refused too', async () => {
+    down = ['INSERT'];
+    await expect(freshServer().reservePinAttempt('+923001115555')).rejects.toMatchObject({ statusCode: 503 });
+  });
+
+  it('a new failure never replaces a running lock', async () => {
+    const phone = '+923001114444';
+    const srv = freshServer();
+    for (let i = 0; i < srv.PIN_FAIL_THRESHOLD; i++) await srv.registerPinFailure(phone);
+    const { lockedUntil } = await srv.getPinLockoutState(phone);
+    expect((await srv.registerPinFailure(phone)).lockedUntil).toBe(lockedUntil);
+    expect((await srv.getPinLockoutState(phone)).lockedUntil).toBe(lockedUntil);
+  });
+
+  it('a right PIN is not left counted as wrong when the clearing (or handing back) fails: it is done before the next try', async () => {
+    const phone = '+923001113333';
+    const srv = freshServer();
+    for (let i = 1; i < srv.PIN_FAIL_THRESHOLD; i++) await srv.reservePinAttempt(phone);
+    await srv.reservePinAttempt(phone); // the 5th locks; it was the right PIN
+    down = ['DELETE'];
+    await srv.clearPinFailures(phone); // does not throw: the customer is signed in
+    down = [];
+    expect(await srv.reservePinAttempt(phone)).toMatchObject({ allowed: true, fails: 1 });
+
+    const other = '+923001112222';
+    const held = await srv.reservePinAttempt(other);
+    down = ['SELECT'];
+    await srv.releasePinAttempt(other, held);
+    down = [];
+    expect((await srv.reservePinAttempt(other)).fails).toBe(1);
+  });
 
   it('a locked account is still locked after a restart', async () => {
     const phone = '+923001119999';
