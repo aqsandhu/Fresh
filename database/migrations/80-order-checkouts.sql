@@ -1,0 +1,22 @@
+-- 80: one checkout = one order. On a weak signal the answer to "Place Order"
+-- can be lost although the order was saved; pressing the button again rebuilt
+-- the cart and placed a SECOND order. The website and the app now give every
+-- checkout its own id and send it with the order. This table remembers which
+-- order that id became, so a repeat is answered with the same order.
+--
+-- The row is written in the SAME transaction as the order: either both exist
+-- or neither does. owner_id is the customer (users.id) or, for a restaurant
+-- order, the restaurant (restaurants.id). content_tag is the client's own
+-- short mark of what it sent (items, address, time), so it can tell "the same
+-- order again" from "the cart was changed since". Clients that send no id
+-- (older app versions) get no row and order exactly as before.
+-- Safe to run again.
+CREATE TABLE IF NOT EXISTS order_checkouts (
+  owner_id    UUID        NOT NULL,
+  checkout_id UUID        NOT NULL,
+  order_id    UUID        NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  content_tag VARCHAR(64),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (owner_id, checkout_id)
+);
+CREATE INDEX IF NOT EXISTS idx_order_checkouts_order ON order_checkouts (order_id);

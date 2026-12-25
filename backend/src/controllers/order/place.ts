@@ -10,7 +10,7 @@ import {
   NotFoundError,
   ConflictError,
 } from '../../middleware';
-import { errorResponse, createdResponse } from '../../utils/response';
+import { errorResponse, createdResponse, successResponse } from '../../utils/response';
 import { calculateDeliveryCharge } from '../../utils/deliveryCalculator';
 import {
   resolveUnitPrice,
@@ -39,6 +39,26 @@ import { emitToUser, emitOrderEventToAdmins } from '../../config/socket';
 import logger from '../../utils/logger';
 import { unitNotOfferedMessage } from '../../utils/unitOffer';
 import { CATALOG_V2_CONSUMER_COLS, couponNoLongerValid } from './shared';
+import {
+  checkoutReply,
+  claimCheckout,
+  findCheckoutOrder,
+  rememberCheckout,
+  type CheckoutOrderRow,
+} from '../../utils/orderCheckout';
+
+/**
+ * Did this checkout already become an order? Asked by the website / app when
+ * the answer to "Place Order" never arrived.
+ * GET /api/orders/checkout/:checkoutId
+ */
+export const getCheckoutOrder = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user) {
+    return errorResponse(res, 'Authentication required', 401);
+  }
+  const found = await findCheckoutOrder(req.user.id, req.params.checkoutId);
+  return successResponse(res, found ? checkoutReply(found) : { order: null }, 'Checkout');
+});
 
 export const createOrder = asyncHandler(async (req: Request, res: Response) => {
   if (!req.user) {
@@ -53,7 +73,12 @@ export const createOrder = asyncHandler(async (req: Request, res: Response) => {
     customer_notes,
     city_id: bodyCityId,
     urgent_delivery,
+    checkout_id,
+    content_tag,
   } = req.body;
+  // One checkout = one order (utils/orderCheckout.ts).
+  const checkout = { ownerId: req.user.id, checkoutId: checkout_id, contentTag: content_tag };
+  let alreadyPlaced = null as CheckoutOrderRow | null;
 
   // Defence in depth behind the Joi schema: COD is the only live method. A
   // non-COD order would be shown to the rider as already paid (no cash taken)
@@ -70,6 +95,10 @@ export const createOrder = asyncHandler(async (req: Request, res: Response) => {
   await ensureTimeSlotBookings();
 
   const order = await withTransaction(async (client) => {
+    // Before anything else: a repeat needs no cart, slot or stock of its own.
+    alreadyPlaced = await claimCheckout(client, checkout);
+    if (alreadyPlaced) return null;
+
     // Get cart. FOR UPDATE serialises concurrent checkouts on the same cart so
     // a double-submit can't pass the 'active' check twice and convert the same
     // cart into two orders.
@@ -440,6 +469,7 @@ export const createOrder = asyncHandler(async (req: Request, res: Response) => {
         );
 
     const order = orderResult.rows[0];
+    await rememberCheckout(client, checkout, order.id);
 
     // Mark the order as urgent (gated until migration 28 is applied).
     if (isUrgent && (await hasUrgentDeliveryColumns())) {
@@ -649,6 +679,12 @@ export const createOrder = asyncHandler(async (req: Request, res: Response) => {
     }
     throw err;
   });
+
+  // A repeat of this checkout: the same order again — nothing booked twice, no second alert.
+  if (alreadyPlaced) {
+    logger.info('Order repeat answered with the first order', { userId: req.user.id, orderId: alreadyPlaced.id });
+    return successResponse(res, checkoutReply(alreadyPlaced), 'Order already placed');
+  }
 
   logger.info('Order created', { userId: req.user.id, orderId: order.id });
 

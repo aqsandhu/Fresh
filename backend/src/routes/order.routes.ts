@@ -25,6 +25,7 @@ router.get('/track/:id', authenticate, verifyUserActive, orderController.trackOr
 router.use(authenticate);
 
 router.get('/', verifyUserActive, validate(orderSchemas.list, 'query'), orderController.getOrders);
+router.get('/checkout/:checkoutId', verifyUserActive, validate(orderSchemas.checkoutParam, 'params'), orderController.getCheckoutOrder);
 router.get('/:id', verifyUserActive, orderController.getOrderById);
 router.post(
   '/',

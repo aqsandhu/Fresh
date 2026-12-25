@@ -4,7 +4,7 @@
 // ============================================================================
 
 import { Router } from 'express';
-import { validate, restaurantSchemas } from '../middleware';
+import { validate, orderSchemas, restaurantSchemas } from '../middleware';
 import { createRateLimiter } from '../middleware/rateLimiter';
 import { authenticateRestaurant } from '../middleware/restaurantAuth';
 import { uploadSingle } from '../middleware/upload';
@@ -22,6 +22,7 @@ import {
   getRestaurantTimeSlots,
   updateRestaurantFrontImage,
   createRestaurantOrder,
+  getRestaurantCheckoutOrder,
   getRestaurantOrders,
 } from '../controllers/restaurant.storefront.controller';
 
@@ -59,6 +60,7 @@ router.get('/delivery', authenticateRestaurant, getRestaurantDeliverySettings);
 router.get('/time-slots', authenticateRestaurant, getRestaurantTimeSlots);
 router.post('/profile/front-image', authenticateRestaurant, ...uploadSingle('image', 'restaurants/front'), updateRestaurantFrontImage);
 router.get('/orders', authenticateRestaurant, getRestaurantOrders);
+router.get('/orders/checkout/:checkoutId', authenticateRestaurant, validate(orderSchemas.checkoutParam, 'params'), getRestaurantCheckoutOrder);
 router.post('/orders', authenticateRestaurant, validate(restaurantSchemas.placeOrder), createRestaurantOrder);
 
 export default router;

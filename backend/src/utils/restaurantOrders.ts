@@ -14,6 +14,7 @@ import { isRealIsoDate } from './isoDate';
 import { MAX_ADVANCE_DAYS } from './timeSlots';
 import { reserveProductStock } from './systemStock';
 import { unitNotOfferedMessage } from './unitOffer';
+import { claimCheckout, rememberCheckout } from './orderCheckout';
 import {
   normalizeProductUnit,
   normalizeQuality,
@@ -54,6 +55,9 @@ export interface PlaceRestaurantOrderOpts {
   lat?: number | null;
   lng?: number | null;
   frontImageUrl?: string | null;
+  /** One checkout = one order (utils/orderCheckout.ts); absent on older clients. */
+  checkoutId?: string | null;
+  contentTag?: string | null;
 }
 
 /**
@@ -141,7 +145,15 @@ export async function placeRestaurantOrder(
   const catalogV2Ready = await hasCatalogV2Columns();
 
   return withTransaction(async (client) => {
-    // ── Double-submit guard ────────────────────────────────────────────────
+    // ── One checkout = one order ───────────────────────────────────────────
+    // A client that sends a checkout id is told apart by that id alone: the
+    // same id is the same order, however late the repeat comes, and a new id
+    // is a new order even if it looks the same.
+    const checkout = { ownerId: restaurantId, checkoutId: opts.checkoutId, contentTag: opts.contentTag };
+    const alreadyPlaced = await claimCheckout(client, checkout);
+    if (alreadyPlaced) return { order: alreadyPlaced, restaurant, duplicate: true };
+
+    // ── Double-submit guard (clients without a checkout id) ────────────────────────────────────────────────
     // The consumer checkout is protected by its cart row; a restaurant order
     // has no cart on the server, so a double tap (or a retry on a slow
     // connection) used to place the same order two or three times, each
@@ -169,7 +181,7 @@ export async function placeRestaurantOrder(
         String(DUPLICATE_ORDER_WINDOW_SEC),
       ]
     );
-    for (const candidate of recent.rows) {
+    for (const candidate of opts.checkoutId ? [] : recent.rows) {
       const its = await client.query(
         `SELECT product_id, unit, quality, quantity FROM order_items WHERE order_id = $1`,
         [candidate.id]
@@ -329,6 +341,7 @@ export async function placeRestaurantOrder(
       ]
     );
     const order = orderRes.rows[0];
+    await rememberCheckout(client, checkout, order.id);
 
     // Stamp urgent flag/eta (gated by migration 28) so admin + rider see it.
     if (opts.isUrgent && urgentReady) {

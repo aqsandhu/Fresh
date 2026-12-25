@@ -529,7 +529,16 @@ export const addressSchemas = {
 };
 
 // Order validation schemas
+// One checkout = one order (utils/orderCheckout.ts). An unusable id is dropped,
+// never a reason to refuse the order.
+const checkoutRefFields = {
+  checkout_id: commonSchemas.uuid.allow(null).optional().failover(null),
+  content_tag: Joi.string().max(64).allow(null, '').optional().failover(null),
+};
+
 export const orderSchemas = {
+  checkoutParam: Joi.object({ checkoutId: commonSchemas.uuid.required() }),
+
   // GET /api/orders query — clamps page/limit (an unbounded limit was a
   // free heavy-query lever) and whitelists status against the enum.
   list: Joi.object({
@@ -562,6 +571,7 @@ export const orderSchemas = {
       .default('cash_on_delivery')
       .messages({ 'any.only': 'Only Cash on Delivery is available right now.' }),
     customer_notes: Joi.string().allow('').max(1000),
+    ...checkoutRefFields,
   }),
 
   updateStatus: Joi.object({
@@ -675,6 +685,7 @@ export const restaurantSchemas = {
     latitude: commonSchemas.latitude.optional().allow(null, ''),
     longitude: commonSchemas.longitude.optional().allow(null, ''),
     front_image_url: Joi.string().uri().max(1000).optional().allow('', null),
+    ...checkoutRefFields,
   }),
 };
 

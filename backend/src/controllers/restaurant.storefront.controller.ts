@@ -17,6 +17,7 @@ import { hasRestaurantDeliveryColumns } from '../config/restaurantSchema';
 import { hasTimeSlotBookings } from '../config/timeSlotSchema';
 import { emitOrderEventToAdmins } from '../config/socket';
 import { placeRestaurantOrder, getRestaurantDelivery } from '../utils/restaurantOrders';
+import { checkoutReply, findCheckoutOrder } from '../utils/orderCheckout';
 import logger from '../utils/logger';
 import { pktDateString, weekdayOfDate } from '../utils/businessTime';
 
@@ -179,7 +180,7 @@ export const createRestaurantOrder = asyncHandler(async (req: Request, res: Resp
     return errorResponse(res, 'Restaurant ordering is being set up. Please try again shortly.', 503);
   }
 
-  const { items, customer_notes, time_slot_id, requested_delivery_date, urgent_delivery, address, latitude, longitude, front_image_url } = req.body;
+  const { items, customer_notes, time_slot_id, requested_delivery_date, urgent_delivery, address, latitude, longitude, front_image_url, checkout_id, content_tag } = req.body;
 
   let order;
   let restaurant;
@@ -194,6 +195,8 @@ export const createRestaurantOrder = asyncHandler(async (req: Request, res: Resp
       lat: latitude != null && latitude !== '' ? Number(latitude) : undefined,
       lng: longitude != null && longitude !== '' ? Number(longitude) : undefined,
       frontImageUrl: front_image_url ?? undefined,
+      checkoutId: checkout_id,
+      contentTag: content_tag,
     }));
   } catch (errCaught: unknown) {
     const err = asCaughtError(errCaught);
@@ -205,7 +208,7 @@ export const createRestaurantOrder = asyncHandler(async (req: Request, res: Resp
   // with the order that already exists — no second order, no second alert.
   if (duplicate) {
     logger.info('Restaurant order repeat ignored', { orderId: order.id, restaurantId: restaurant.id });
-    return successResponse(res, order, 'Order placed');
+    return successResponse(res, { ...order, already_placed: true }, 'Order placed');
   }
 
   logger.info('Restaurant order placed', { orderId: order.id, restaurantId: restaurant.id });
@@ -219,6 +222,12 @@ export const createRestaurantOrder = asyncHandler(async (req: Request, res: Resp
   });
 
   return createdResponse(res, order, 'Order placed');
+});
+
+/** GET /api/restaurant/orders/checkout/:checkoutId — did this checkout already become an order? */
+export const getRestaurantCheckoutOrder = asyncHandler(async (req: Request, res: Response) => {
+  const found = await findCheckoutOrder(req.restaurant!.id, req.params.checkoutId);
+  return successResponse(res, found ? checkoutReply(found) : { order: null }, 'Checkout');
 });
 
 /** GET /api/restaurant/orders — the restaurant's own orders. */
