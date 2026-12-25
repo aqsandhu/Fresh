@@ -159,7 +159,7 @@ function resolveRequiredPermissions(
     return m === 'GET' ? ['customers.view'] : ['customers.update'];
   }
   if (p.startsWith('/riders')) {
-    if (p.includes('/cash-settlements')) {
+    if (p.includes('/cash-settlements') || p.includes('/cash-hand-ins')) {
       return m === 'GET' ? ['riders.view', 'finance.rider_cash.receive'] : ['finance.rider_cash.receive'];
     }
     return m === 'GET' ? ['riders.view', 'riders.manage'] : ['riders.manage'];

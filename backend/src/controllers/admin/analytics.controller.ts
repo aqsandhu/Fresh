@@ -197,6 +197,7 @@ export const getBadgeCounts = asyncHandler(async (req: Request, res: Response) =
       riderApplications: 0,
       restaurantRequests: 0,
       approvals: 0,
+      riderCashHandIns: 0,
     }, 'Badge counts');
   }
   const scoped = !scope.unrestricted && !!scope.cityId;
@@ -243,6 +244,12 @@ export const getBadgeCounts = asyncHandler(async (req: Request, res: Response) =
       + (await safeCount(`SELECT COUNT(*)::int AS n FROM purchase_requests WHERE status = 'pending' AND requested_by <> $${cityParam.length + 1}${cityAnd('city_id')}`, [...cityParam, req.user?.id]))
     : 0;
 
+  // Cash riders say they handed in — for those who may receive it.
+  const receivesCash = req.user?.role === 'super_admin' || perms.includes('*') || perms.includes('finance.rider_cash.receive');
+  const riderCashHandIns = receivesCash
+    ? await safeCount(`SELECT COUNT(*)::int AS n FROM rider_cash_hand_ins h JOIN riders r ON r.id = h.rider_id WHERE h.status = 'waiting' AND r.deleted_at IS NULL${cityAnd('r.city_id')}`, cityParam)
+    : 0;
+
   successResponse(res, {
     orders,
     consumerOrders,
@@ -250,6 +257,7 @@ export const getBadgeCounts = asyncHandler(async (req: Request, res: Response) =
     riderApplications,
     restaurantRequests,
     approvals,
+    riderCashHandIns,
   }, 'Badge counts');
 });
 

@@ -5,6 +5,7 @@ jest.mock('../../config/database', () => ({ query: jest.fn() }));
 jest.mock('../../config/riderSchema', () => ({
   hasRiderCashSettlementTables: jest.fn().mockResolvedValue(true),
   hasAttaCashColumns: jest.fn().mockResolvedValue(true),
+  hasRiderCashHandIns: jest.fn().mockResolvedValue(true),
 }));
 jest.mock('../../config/controlsSchema', () => ({
   hasOrderCashReceivedColumn: jest.fn().mockResolvedValue(true),
@@ -45,12 +46,13 @@ describe('computeRiderStats', () => {
           order_unsettled_earned: '150',
           order_unsettled_due: '2850',
           order_unsettled_count: '3',
+          order_unsettled_oldest: new Date('2026-12-20T10:00:00Z'),
         }],
       })
       // atta tasks per period
       .mockResolvedValueOnce({ rows: [{ today_atta: '1', thisweek_atta: '2', lastweek_atta: '0', thismonth_atta: '4', lastmonth_atta: '0' }] })
       // atta cash
-      .mockResolvedValueOnce({ rows: [{ collected: '900', unsettled: '400', unsettled_count: '1' }] })
+      .mockResolvedValueOnce({ rows: [{ collected: '900', unsettled: '400', unsettled_count: '1', unsettled_oldest: new Date('2026-12-18T10:00:00Z') }] })
       // settled
       .mockResolvedValueOnce({ rows: [{ settled: '9350' }] });
 
@@ -65,5 +67,6 @@ describe('computeRiderStats', () => {
     expect(out.payment.totalSettled).toBe(9350);
     expect(out.payment.pendingOrders).toBe(3);
     expect(out.payment.pendingAtta).toBe(1);
+    expect(out.payment.oldestPendingAt).toBe('2026-12-18T10:00:00.000Z');
   });
 });

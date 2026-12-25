@@ -624,6 +624,12 @@ export const riderSchemas = {
     saved_at: Joi.date().iso().allow(null),
     cash_amount: Joi.number().min(0).max(10_000_000).allow(null),
   }),
+
+  cashHandIn: Joi.object({
+    client_ref: Joi.string().pattern(/^[\w-]{8,80}$/).required(),
+    amount: Joi.number().positive().max(10_000_000).required(),
+    note: Joi.string().trim().max(300).allow('', null),
+  }),
 };
 
 // Shareholder portal validation schemas

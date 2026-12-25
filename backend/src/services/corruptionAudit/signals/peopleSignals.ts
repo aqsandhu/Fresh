@@ -4,6 +4,9 @@
 import { query, type DbRow } from '../../../config/database';
 import { APPROVAL_VALUE_THRESHOLD } from '../../../utils/adminApproval';
 import { BUSINESS_TZ } from '../../../utils/businessTime';
+import {
+  ATTA_DELIVERED_AT, ATTA_OWED, ORDER_OWED, attaCashJoin, cashSqlFlags, orderCashJoin, riderHeldOrder,
+} from '../../../utils/riderCash';
 import { type AuditCtx, num, r0, r2, rs, median, cleanLabel, win, day, city, priceOf } from '../evidenceKit';
 import { strengthOf } from '../scoring';
 
@@ -58,17 +61,25 @@ export async function riders(ctx: AuditCtx): Promise<void> {
 
   // ── 11. Riders ─────────────────────────────────────────────────────────────
   await safe('rider cash', async () => {
+    // Amount-based: a delivery the office received only part of counts with the rest.
+    const f = await cashSqlFlags();
+    const overdue = (at: string) =>
+      `${at} < (($2::date + 1)::timestamp AT TIME ZONE '${BUSINESS_TZ}') - INTERVAL '2 days' AND $1::date IS NOT NULL`;
+    const attaSql = f.atta && f.settlements
+      ? `UNION ALL
+         SELECT ar.collected_by_rider_id, ${ATTA_OWED}, ${ATTA_DELIVERED_AT}
+           FROM atta_requests ar JOIN riders rd ON rd.id = ar.collected_by_rider_id ${attaCashJoin(f)}
+          WHERE ar.status = 'delivered' AND ${overdue(ATTA_DELIVERED_AT)} AND ${city('rd.city_id')}`
+      : '';
     const r = await query(
-      `SELECT o.rider_id, COALESCE(SUM(GREATEST(o.paid_amount - COALESCE(o.rider_delivery_charge, 0), 0)), 0) AS due,
-              COUNT(*)::int AS orders, MIN(o.delivered_at) AS oldest
-         FROM orders o
-        WHERE o.rider_id IS NOT NULL AND o.deleted_at IS NULL AND o.status = 'delivered'
-          AND o.payment_method = 'cash_on_delivery' AND o.payment_status = 'completed' AND o.ocp_id IS NULL
-          AND o.cash_received_by IS NULL
-          AND NOT EXISTS (SELECT 1 FROM rider_cash_settlement_orders so WHERE so.order_id = o.id)
-          AND o.delivered_at < (($2::date + 1)::timestamp AT TIME ZONE '${BUSINESS_TZ}') - INTERVAL '2 days'
-          AND $1::date IS NOT NULL AND ${city('o.city_id')}
-        GROUP BY o.rider_id`,
+      `SELECT x.rider_id, SUM(x.owed) AS due, COUNT(*)::int AS orders, MIN(x.at) AS oldest
+         FROM (SELECT o.rider_id, ${ORDER_OWED} AS owed, o.delivered_at AS at
+                 FROM orders o ${orderCashJoin(f)}
+                WHERE o.rider_id IS NOT NULL AND o.deleted_at IS NULL AND o.status = 'delivered' AND ${riderHeldOrder(f)}
+                  AND ${overdue('o.delivered_at')} AND ${city('o.city_id')}
+               ${attaSql}) x
+        WHERE x.owed > 0
+        GROUP BY x.rider_id`,
       P
     );
     for (const x of r.rows) {
@@ -78,7 +89,7 @@ export async function riders(ctx: AuditCtx): Promise<void> {
         strength: strengthOf({ value: num(x.due), n: num(x.orders), minN: 1, weak: 3000, moderate: 10000, strong: 25000, moderateIf: age >= 4, strongIf: age >= 7 }),
         amount: num(x.due), n: num(x.orders),
         facts: { cash_overdue: r0(num(x.due)), orders: num(x.orders), oldest_order_days_ago: age },
-        examples: [`${x.orders} delivered cash order(s), ${rs(num(x.due))} due, the oldest delivered ${age} day(s) ago.`],
+        examples: [`${x.orders} delivery(ies) not fully handed over, ${rs(num(x.due))} due, the oldest delivered ${age} day(s) ago.`],
         innocent: ['The office has not sat down to settle with this rider yet.', 'Cash was handed over but "Receive cash" was not pressed.'],
       });
     }

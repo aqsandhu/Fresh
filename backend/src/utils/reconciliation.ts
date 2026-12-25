@@ -23,6 +23,7 @@ import logger from './logger';
 import { ensureReconciliationTables } from '../config/reconciliationSchema';
 import { hasCatalogV2Columns } from '../config/catalogV2Schema';
 import { hasOcpTables } from '../config/ocpSchema';
+import { hasRiderCashHandIns } from '../config/riderSchema';
 
 const EPS = 0.01;
 const OCP_CASH_OVERDUE_DAYS = Math.max(1, Number(process.env.OCP_CASH_OVERDUE_DAYS || 3));
@@ -298,6 +299,55 @@ export async function runReconciliation(opts: { createdBy?: string | null } = {}
     }
   } catch { /* settlement tables may not exist yet */ }
 
+  // Rider hand-ins the office counted differently (or rejected) since the last
+  // run, and settlements whose delivery lines do not add up to the cash booked.
+  const riderCash: { differences: Record<string, unknown>[]; mismatches: Record<string, unknown>[] } = { differences: [], mismatches: [] };
+  if (await hasRiderCashHandIns()) {
+    try {
+      const d = await query(
+        `SELECT h.rider_id, ru.full_name AS rider, au.full_name AS admin, h.status,
+                h.declared_amount AS declared, COALESCE(s.amount, 0) AS received, h.decision_note AS note, h.decided_at
+           FROM rider_cash_hand_ins h
+           JOIN riders r ON r.id = h.rider_id
+           JOIN users ru ON ru.id = r.user_id
+           LEFT JOIN users au ON au.id = h.decided_by
+           LEFT JOIN rider_cash_settlements s ON s.id = h.settlement_id
+          WHERE h.status IN ('received', 'rejected') AND COALESCE(s.amount, 0) <> h.declared_amount
+            AND ($1::timestamptz IS NULL OR h.decided_at > $1)
+          ORDER BY h.decided_at`,
+        [since]
+      );
+      for (const r of d.rows) {
+        const declared = parseFloat(r.declared) || 0;
+        const received = parseFloat(r.received) || 0;
+        const a = {
+          type: 'rider_cash_difference', rider_id: r.rider_id, rider: r.rider, received_by_name: r.admin, status: r.status,
+          declared, received, difference: round2(received - declared), note: r.note, decided_at: r.decided_at,
+        };
+        riderCash.differences.push(a);
+        anomalies.push(a);
+      }
+      const m = await query(
+        `SELECT s.id, ru.full_name AS rider, s.amount, x.lines
+           FROM rider_cash_settlements s
+           JOIN riders r ON r.id = s.rider_id
+           JOIN users ru ON ru.id = r.user_id
+           CROSS JOIN LATERAL (
+             SELECT COALESCE((SELECT SUM(amount) FROM rider_cash_settlement_orders WHERE settlement_id = s.id), 0)
+                  + COALESCE((SELECT SUM(amount) FROM rider_cash_settlement_atta WHERE settlement_id = s.id), 0) AS lines
+           ) x
+          WHERE s.status = 'received' AND ABS(s.amount - x.lines) >= 0.01`
+      );
+      for (const r of m.rows) {
+        const a = { type: 'rider_settlement_mismatch', settlement_id: r.id, rider: r.rider, received: parseFloat(r.amount) || 0, lines: parseFloat(r.lines) || 0 };
+        riderCash.mismatches.push(a);
+        anomalies.push(a);
+      }
+    } catch (eCaught: unknown) {
+      logger.warn('reconciliation: rider cash skipped', { error: asCaughtError(eCaught)?.message });
+    }
+  }
+
   // ── 3) OCP CASH / SHORTAGES ────────────────────────────────────────────────
   const ocp: { overdue: { ocp_id: string; name: string; due: number; oldest: unknown }[]; open_shortages: number } = { overdue: [], open_shortages: 0 };
   if (await hasOcpTables()) {
@@ -360,6 +410,7 @@ export async function runReconciliation(opts: { createdBy?: string | null } = {}
     purchases,
     stock_counts: stockCounts,
     cash_by_admin: cashByAdmin,
+    rider_cash: riderCash,
     ocp,
     integrity,
   };

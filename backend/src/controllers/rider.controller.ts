@@ -8,3 +8,4 @@ export * from './rider/delivery';
 export * from './rider/location';
 export * from './rider/stats';
 export * from './rider/syncIssues';
+export * from './rider/cashHandIn';

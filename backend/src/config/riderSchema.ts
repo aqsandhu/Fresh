@@ -5,6 +5,7 @@
 //   • rider_tasks.arrived_at                (migration 57)
 //   • atta_requests.paid_amount + rider_cash_settlement_atta (migration 57)
 //   • riders.urgent_delivery_charge          (migration 58)
+//   • rider_cash_hand_ins + partial settlement lines (migration 82)
 // A probe that returns false is retried after RETRY_MS so a deploy that runs
 // the migration after boot is picked up without a restart.
 // ============================================================================
@@ -67,4 +68,16 @@ export const hasRiderUrgentChargeColumn = makeProbe(
     WHERE table_schema = 'public' AND table_name = 'riders' AND column_name = 'urgent_delivery_charge'`,
   [],
   (rows) => rows.length > 0
+);
+
+/** rider_cash_hand_ins + settlement lines that may cover part of a delivery (migration 82). */
+export const hasRiderCashHandIns = makeProbe(
+  `SELECT
+      (SELECT COUNT(*)::int FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'rider_cash_hand_ins') AS tbl,
+      (SELECT COUNT(*)::int FROM information_schema.columns
+        WHERE table_schema = 'public' AND column_name = 'closes'
+          AND table_name IN ('rider_cash_settlement_orders', 'rider_cash_settlement_atta')) AS cols`,
+  [],
+  (rows) => Number(rows[0]?.tbl || 0) === 1 && Number(rows[0]?.cols || 0) === 2
 );
