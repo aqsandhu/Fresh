@@ -29,6 +29,8 @@ export default function PinReauthGate({ thresholdMs = PIN_STALE_MS, children }: 
   const [pin, setPin] = useState('')
   const [isVerifying, setIsVerifying] = useState(false)
   const [formError, setFormError] = useState('')
+  // The server says this account has no PIN: there is nothing to ask for.
+  const [noPin, setNoPin] = useState(false)
   const [stale, setStale] = useState<boolean>(() => {
     if (!pinVerifiedAt) return true
     return Date.now() - pinVerifiedAt > thresholdMs
@@ -48,6 +50,24 @@ export default function PinReauthGate({ thresholdMs = PIN_STALE_MS, children }: 
       router.replace(`/login?redirect=${encodeURIComponent(pathname)}`)
     }
   }, [hasHydrated, isAuthenticated, user?.phone, pathname, router])
+
+  // An account that signs in by code only (or skipped choosing a PIN) was asked
+  // for a PIN that does not exist. If the check fails, the PIN is asked as before.
+  const askingPhone = hasHydrated && isAuthenticated && stale ? user?.phone : undefined
+  useEffect(() => {
+    setNoPin(false)
+    if (!askingPhone) return
+    let cancelled = false
+    authApi
+      .pinStatus(askingPhone)
+      .then((status) => {
+        if (!cancelled) setNoPin(status.exists && !status.hasPin)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [askingPhone])
 
   if (!hasHydrated) {
     return (
@@ -118,16 +138,35 @@ export default function PinReauthGate({ thresholdMs = PIN_STALE_MS, children }: 
           </div>
           <h2 className="text-lg font-bold text-gray-900">Welcome back</h2>
           <p className="text-sm text-gray-500 mt-1">
-            Enter your 4-digit PIN to continue
+            {noPin ? 'Your account has no PIN yet. Choose one to continue.' : 'Enter your 4-digit PIN to continue'}
           </p>
           <p className="text-sm font-semibold text-gray-800 mt-3 tracking-wide">
             {maskPhone(user.phone)}
           </p>
         </div>
-        <PinInput value={pin} onChange={setPin} onComplete={handleVerify} disabled={isVerifying} />
-        <div className="mt-4">
-          <FormError message={formError} />
-        </div>
+        {noPin ? (
+          <Link
+            href={`/settings/pin?redirect=${encodeURIComponent(pathname)}`}
+            className="block w-full text-center rounded-xl bg-primary-600 text-white font-semibold py-3 hover:bg-primary-700"
+          >
+            Set your PIN
+          </Link>
+        ) : (
+          <>
+            <PinInput value={pin} onChange={setPin} onComplete={handleVerify} disabled={isVerifying} />
+            <div className="mt-4">
+              <FormError message={formError} />
+            </div>
+            <p className="text-center text-sm mt-4">
+              <Link
+                href={`/login?phone=${encodeURIComponent(user.phone)}&forgot=1&redirect=${encodeURIComponent(pathname)}`}
+                className="text-primary-600 font-medium hover:text-primary-700"
+              >
+                Forgot PIN? Set a new one with a code
+              </Link>
+            </p>
+          </>
+        )}
         {isVerifying && (
           <div className="flex items-center justify-center gap-2 text-primary-600 mt-4">
             <Loader2 className="w-5 h-5 animate-spin" />

@@ -21,7 +21,7 @@ jest.mock('@/store/cartStore', () => {
   hook.getState = () => ({ setAuth: mockSetAuth })
   return { useAuthStore: hook }
 })
-jest.mock('@/lib/api', () => ({ authApi: { verifyPin: jest.fn() } }))
+jest.mock('@/lib/api', () => ({ authApi: { verifyPin: jest.fn(), pinStatus: jest.fn() } }))
 
 import PinReauthGate from '@/components/auth/PinReauthGate'
 
@@ -34,6 +34,7 @@ beforeEach(() => {
     user: { id: 'u1', name: 'Ali', phone: '03451230001', role: 'customer' },
     isAuthenticated: true, hasHydrated: true, pinVerifiedAt: Date.now() - 4 * DAY, markPinVerified: jest.fn(),
   })
+  authApi.pinStatus.mockResolvedValue({ exists: true, hasPin: true })
   authApi.verifyPin.mockResolvedValue({ data: { user: { id: 'u1', full_name: 'Ali', phone: '03451230001', role: 'customer' }, tokens: { accessToken: 'at', refreshToken: 'rt' } } })
 })
 
@@ -68,6 +69,20 @@ describe('PinReauthGate', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Incorrect PIN')
     expect(screen.queryByText('checkout page')).toBeNull()
     expect(screen.getByLabelText('PIN digit 1 of 4')).toHaveValue('')
+  })
+
+  it('an account without a PIN is sent to choose one, not asked for a PIN that does not exist', async () => {
+    authApi.pinStatus.mockResolvedValue({ exists: true, hasPin: false })
+    gate()
+    expect(await screen.findByRole('link', { name: 'Set your PIN' })).toHaveAttribute('href', '/settings/pin?redirect=%2Fcheckout')
+    expect(screen.queryByLabelText('PIN digit 1 of 4')).toBeNull()
+  })
+
+  it('forgot PIN goes to the new-PIN steps and back here', async () => {
+    mockAuth.user.phone = '+923451230001'
+    gate()
+    expect(screen.getByRole('link', { name: /Forgot PIN/ })).toHaveAttribute('href', '/login?phone=%2B923451230001&forgot=1&redirect=%2Fcheckout')
+    await act(async () => undefined)
   })
 
   it('"another number" goes to login and back to this page', () => {
