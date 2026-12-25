@@ -49,7 +49,7 @@ export interface SeoRead<T> {
   meta?: { page?: number; limit?: number; total?: number; totalPages?: number }
 }
 
-async function read<T>(path: string, revalidate = REVALIDATE_SECONDS): Promise<SeoRead<T>> {
+export async function read<T>(path: string, revalidate = REVALIDATE_SECONDS): Promise<SeoRead<T>> {
   try {
     const res = await fetch(`${ABSOLUTE_API_URL}${path}`, {
       next: { revalidate },
@@ -65,7 +65,7 @@ async function read<T>(path: string, revalidate = REVALIDATE_SECONDS): Promise<S
   }
 }
 
-function withCity(path: string, cityId: string | null): string {
+export function withCity(path: string, cityId: string | null): string {
   if (!cityId) return path
   return `${path}${path.includes('?') ? '&' : '?'}city_id=${encodeURIComponent(cityId)}`
 }

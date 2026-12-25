@@ -6,6 +6,7 @@
 // (Google removes rich results — and can penalise a site — for markup that
 // does not match the visible page).
 import { SITE_NAME, absoluteUrl } from '@/lib/siteUrl'
+import type { ApiArticle } from '@freshbazar/shared-types'
 import type { SeoCategoryRow, SeoProductRow } from './serverCatalog'
 import { productPathKey } from './serverCatalog'
 
@@ -178,6 +179,27 @@ export function categoryItemListLd(category: SeoCategoryRow, products: SeoProduc
       name: plain(p.name_en || p.name, 150),
       url: absoluteUrl(`/product/${productPathKey(p)}`),
     })),
+  }
+}
+
+/** An info page, blog post or offer. Only what the page shows: no invented author. */
+export function articleLd(a: ApiArticle): Json {
+  const url = absoluteUrl(`/blog/${a.slug}`)
+  const image = httpImage(a.cover_url)
+  const org = { '@id': `${absoluteUrl('/')}#organization` }
+  return {
+    '@context': 'https://schema.org',
+    '@type': a.kind === 'blog' ? 'BlogPosting' : 'Article',
+    '@id': `${url}#article`,
+    headline: plain(a.title, 110),
+    description: plain(a.excerpt, 300),
+    inLanguage: a.language === 'ur' ? 'ur-PK' : 'en-PK',
+    mainEntityOfPage: url,
+    datePublished: a.published_at,
+    dateModified: a.updated_at,
+    ...(image ? { image: [image] } : {}),
+    author: { '@type': 'Organization', name: SITE_NAME, url: absoluteUrl('/') },
+    publisher: org,
   }
 }
 

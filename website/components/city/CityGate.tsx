@@ -13,10 +13,10 @@ export function isExemptPath(pathname: string): boolean {
 }
 
 // Pages whose content is sent in the server's HTML (search engines, link
-// previews, first paint): the shop window. Every other page — cart, checkout,
+// previews, first paint): the shop window and the info / blog pages. Every other page — cart, checkout,
 // account, the portals — is personal and is drawn in the browser as before.
-const SERVER_RENDERED_EXACT = ['/', '/products']
-const SERVER_RENDERED_PREFIXES = ['/product/', '/category/']
+const SERVER_RENDERED_EXACT = ['/', '/products', '/blog']
+const SERVER_RENDERED_PREFIXES = ['/product/', '/category/', '/blog/']
 
 export function isServerRenderedPath(pathname: string): boolean {
   return SERVER_RENDERED_EXACT.includes(pathname) || SERVER_RENDERED_PREFIXES.some((p) => pathname.startsWith(p))

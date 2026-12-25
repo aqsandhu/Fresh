@@ -1,6 +1,7 @@
 import type { MetadataRoute } from 'next'
 import { SITE_URL } from '@/lib/siteUrl'
 import { productPathKey, readAllCategories, readAllProducts } from '@/lib/seo/serverCatalog'
+import { readAllArticles } from '@/lib/seo/serverArticles'
 
 // Rebuilt at most once an hour, so new products reach Google the same day
 // without the sitemap hitting the API on every crawl.
@@ -13,6 +14,7 @@ const STATIC_PATHS: { path: string; changeFrequency: 'daily' | 'weekly' | 'month
   { path: '', changeFrequency: 'daily', priority: 1 },
   { path: '/products', changeFrequency: 'daily', priority: 0.9 },
   { path: '/atta-chakki', changeFrequency: 'weekly', priority: 0.7 },
+  { path: '/blog', changeFrequency: 'daily', priority: 0.6 },
   { path: '/about', changeFrequency: 'monthly', priority: 0.5 },
   { path: '/contact', changeFrequency: 'monthly', priority: 0.5 },
   { path: '/faq', changeFrequency: 'monthly', priority: 0.5 },
@@ -44,9 +46,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: p.priority,
   }))
 
-  // Both reads return [] when the API cannot be reached, so the sitemap still
+  // The reads return [] when the API cannot be reached, so the sitemap still
   // builds with the static pages.
-  const [categories, products] = await Promise.all([readAllCategories(), readAllProducts()])
+  const [categories, products, articles] = await Promise.all([readAllCategories(), readAllProducts(), readAllArticles()])
 
   const categoryEntries: MetadataRoute.Sitemap = categories
     .filter((c) => c?.slug)
@@ -77,9 +79,21 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     })
 
+  // Info, blog posts and running offers of every city.
+  const articleEntries: MetadataRoute.Sitemap = articles.map((a) => {
+    const image = httpImage(a.cover_url)
+    return {
+      url: `${SITE_URL}/blog/${a.slug}`,
+      lastModified: validDate(a.updated_at, now),
+      changeFrequency: 'weekly' as const,
+      priority: 0.6,
+      ...(image ? { images: [image] } : {}),
+    }
+  })
+
   // Guard against the same address appearing twice (two rows sharing a slug).
   const seen = new Set<string>()
-  return [...staticEntries, ...categoryEntries, ...productEntries].filter((entry) => {
+  return [...staticEntries, ...categoryEntries, ...productEntries, ...articleEntries].filter((entry) => {
     if (seen.has(entry.url)) return false
     seen.add(entry.url)
     return true

@@ -16,6 +16,7 @@ import {
   Package,
   Home,
   Info,
+  Newspaper,
   PhoneCall,
   Wheat,
   Loader2,
@@ -617,6 +618,14 @@ export default function Header() {
               >
                 <User className="w-5 h-5" />
                 {hasMounted && isAuthenticated ? 'My Profile' : 'Login / Register'}
+              </Link>
+              <Link
+                href="/blog"
+                onClick={() => setIsMenuOpen(false)}
+                className="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-600 hover:bg-gray-50"
+              >
+                <Newspaper className="w-5 h-5" />
+                Info &amp; Blog
               </Link>
               <Link
                 href="/about"
