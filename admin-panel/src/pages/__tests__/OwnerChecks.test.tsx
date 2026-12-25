@@ -15,6 +15,7 @@ it('shows who declared what and who received what', async () => {
     latest: {
       id: 'w', runAt: new Date().toISOString(), windowFrom: null, anomalyCount: 3,
       summary: {
+        goodsNotBack: [{ orderNumber: 'ORD-9', rider: 'Bilal', value: 800, since: '2026-12-20' }],
         riderCash: {
           differences: [
             { rider: 'Bilal', receivedByName: 'Sana', status: 'received', declared: 1500, received: 900, difference: -600, note: 'counted twice' },
@@ -34,6 +35,7 @@ it('shows who declared what and who received what', async () => {
   expect(await screen.findByText('Rider Bilal declared Rs. 1,500, Sana received Rs. 900 — difference Rs. 600 (“counted twice”).')).toBeInTheDocument();
   expect(screen.getByText('Rider Omar says he handed in Rs. 400; Sana says no cash was given (“never came”).')).toBeInTheDocument();
   expect(screen.getByText(/Cash received from rider Ali \(Rs. 11\) does not match/)).toBeInTheDocument();
+  expect(screen.getByText(/Order ORD-9 \(Rs\. 800\) was cancelled on the road; the goods are still with rider Bilal/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Audit log/ }));
   expect(await screen.findByText('Bilal declared Rs 1,500, office received Rs 900')).toBeInTheDocument(); // not "failed: …"
 });

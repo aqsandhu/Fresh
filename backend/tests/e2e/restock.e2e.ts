@@ -11,7 +11,7 @@ import fs from 'fs';
 import path from 'path';
 
 const DATABASE_URL = process.env.E2E_DATABASE_URL;
-const PORT = process.env.E2E_RESTOCK_PORT || '3994';
+const PORT = process.env.E2E_RESTOCK_PORT || '3988';
 const BASE = `http://localhost:${PORT}`;
 const OTP = '123789';
 const suite = DATABASE_URL ? describe : describe.skip;

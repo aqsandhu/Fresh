@@ -11,7 +11,7 @@
 import path from 'path';
 
 const DATABASE_URL = process.env.E2E_DATABASE_URL;
-const PORT = process.env.E2E_RIDER_CASH_PORT || '3993';
+const PORT = process.env.E2E_RIDER_CASH_PORT || '3989';
 const BASE = `http://localhost:${PORT}`;
 const OTP = '123789';
 const suite = DATABASE_URL ? describe : describe.skip;
