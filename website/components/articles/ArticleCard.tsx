@@ -24,7 +24,7 @@ export default function ArticleCard({ article: a }: { article: ApiArticleCard })
       href={`/blog/${a.slug}`}
       lang={a.language}
       dir={urdu ? 'rtl' : 'ltr'}
-      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm transition-shadow hover:shadow-md"
+      className="group flex h-full flex-col overflow-hidden text-start rounded-2xl border border-gray-100 bg-white shadow-sm transition-shadow hover:shadow-md"
     >
       {isStoredPicture(a.cover_url) && (
         <div className="relative aspect-[16/9] w-full bg-gray-100">
