@@ -66,7 +66,7 @@ export async function hasOrderCouponColumns(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe orders.coupon_discount column', { error: error?.message });
-    couponColumnsCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
 
   return couponColumnsCached;
@@ -119,7 +119,7 @@ export async function ensureOrderCouponColumns(): Promise<boolean> {
       logger.warn('Could not apply orders coupon column migration — run database/migrations/18-orders-coupon-discount.sql manually', {
         error: error?.message,
       });
-      couponColumnsCached = false;
+      couponColumnsCached = null; // not an answer: ask again next time
       return false;
     } finally {
       ensurePromise = null;
@@ -142,7 +142,7 @@ export async function hasUrgentDeliveryColumns(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe orders.is_urgent_delivery column', { error: error?.message });
-    urgentColumnsCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return urgentColumnsCached;
 }
@@ -174,7 +174,7 @@ export async function ensureUrgentDeliveryColumns(): Promise<boolean> {
       logger.warn('Could not apply orders urgent-delivery migration — run database/migrations/28 manually', {
         error: error?.message,
       });
-      urgentColumnsCached = false;
+      urgentColumnsCached = null; // not an answer: ask again next time
       return false;
     } finally {
       await pool.end().catch(() => undefined);
@@ -202,7 +202,7 @@ export async function hasRestaurantOrderColumns(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe orders.restaurant_id column', { error: error?.message });
-    restaurantOrderCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return restaurantOrderCached;
 }
@@ -235,7 +235,7 @@ export async function ensureRestaurantOrderColumns(): Promise<boolean> {
       logger.warn('Could not apply orders restaurant migration — run database/migrations/32 manually', {
         error: error?.message,
       });
-      restaurantOrderCached = false;
+      restaurantOrderCached = null; // not an answer: ask again next time
       return false;
     } finally {
       await pool.end().catch(() => undefined);

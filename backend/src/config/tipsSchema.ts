@@ -79,7 +79,7 @@ export async function hasTipsTable(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe user_tips table', { error: error?.message });
-    tipsCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return tipsCached;
 }

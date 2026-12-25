@@ -59,6 +59,16 @@ export const registerPushToken = asyncHandler(async (req: Request, res: Response
     return errorResponse(res, 'User not found or inactive', 401);
   }
 
+  // One phone = one customer. The same phone signed in as somebody else before
+  // (family phone, second account) must not keep getting that person's order
+  // messages.
+  await query(
+    `UPDATE users
+        SET device_tokens = array_remove(device_tokens, $2)
+      WHERE id <> $1 AND device_tokens @> ARRAY[$2]::text[]`,
+    [req.user.id, token]
+  );
+
   successResponse(res, { message: 'Push token registered' }, 'Push token registered');
 });
 

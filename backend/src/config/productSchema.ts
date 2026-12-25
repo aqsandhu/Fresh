@@ -57,7 +57,7 @@ export async function hasVariableWeightColumns(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe products.is_variable_weight', { error: error?.message });
-    varWeightCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return varWeightCached;
 }
@@ -95,7 +95,7 @@ export async function hasUnitToggleColumns(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe products.allow_half_kg', { error: error?.message });
-    unitToggleCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return unitToggleCached;
 }
@@ -143,7 +143,7 @@ export async function ensureUnitToggleColumns(): Promise<boolean> {
       logger.warn('Could not apply unit-toggle migration — run database/migrations/25-unit-fraction-toggles.sql manually', {
         error: error?.message,
       });
-      unitToggleCached = false;
+      unitToggleCached = null; // not an answer: ask again next time
       return false;
     } finally {
       unitTogglePromise = null;
@@ -177,7 +177,7 @@ export async function ensureVariableWeightColumns(): Promise<boolean> {
       logger.warn('Could not apply variable-weight migration — run database/migrations/23-variable-weight.sql manually', {
         error: error?.message,
       });
-      varWeightCached = false;
+      varWeightCached = null; // not an answer: ask again next time
       return false;
     } finally {
       ensurePromise = null;
@@ -207,7 +207,7 @@ export async function hasQualityCatalogColumns(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe products.available_for_restaurants', { error: error?.message });
-    qualityCatalogCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return qualityCatalogCached;
 }
@@ -289,7 +289,7 @@ export async function ensureQualityCatalogColumns(): Promise<boolean> {
       logger.warn('Could not apply quality-catalog migration — run database/migrations/34 manually', {
         error: error?.message,
       });
-      qualityCatalogCached = false;
+      qualityCatalogCached = null; // not an answer: ask again next time
       return false;
     } finally {
       qualityCatalogPromise = null;

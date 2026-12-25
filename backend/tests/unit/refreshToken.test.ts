@@ -43,8 +43,10 @@ describe('isRefreshTokenAllowed', () => {
   });
 
   it('FAILS CLOSED when the database errors', async () => {
+    // No session is given — but as a 503 (try again), not as "revoked": the
+    // apps sign the customer out on a refusal.
     mockQuery.mockRejectedValueOnce(new Error('connection refused'));
-    await expect(isRefreshTokenAllowed('token-abc')).resolves.toBe(false);
+    await expect(isRefreshTokenAllowed('token-abc')).rejects.toMatchObject({ statusCode: 503 });
   });
 
   it('queries by SHA-256 hash, never the raw token', async () => {

@@ -8,20 +8,37 @@ import { asCaughtError } from '../utils/caughtError';
 import { Pool } from 'pg';
 import { query } from './database';
 import logger from '../utils/logger';
-import { buildSslConfig } from './dbSsl';
+import { buildSslConfig } from './dbSsl';
+
 import { schemaSelfHealEnabled } from './schemaSelfHeal';
+import { ApiError } from '../middleware/errorHandler';
+
+/** The PIN could not be checked at all — never to be confused with a wrong PIN. */
+export const PIN_CHECK_UNAVAILABLE_MESSAGE = 'We could not check your PIN right now. Your PIN is fine — please try again in a moment.';
 
 let pinColumnsCached: boolean | null = null;
 let ensurePinColumnsPromise: Promise<boolean> | null = null;
 
 function isMissingColumnError(error: unknown): boolean {
   const err = error as { code?: string; message?: string };
-  const code = err?.code;
-  const msg = String(err?.message || '');
-  return code === '42703' || msg.includes('pin_hash') || msg.includes('does not exist');
+  if (err?.code) return err.code === '42703'; // undefined_column
+  return /column .*pin_hash.* does not exist/i.test(String(err?.message || ''));
 }
 
-/** Check whether users.pin_hash exists (cached after first probe). */
+/** Test helper: forget what was learned about the columns. */
+export function resetPinColumnsCache(): void {
+  pinColumnsCached = null;
+}
+
+/**
+ * Check whether users.pin_hash exists (cached after the first ANSWER).
+ *
+ * A failed probe (the database waking up, one lost connection) is not an
+ * answer: it is thrown and never remembered. It used to be remembered as
+ * "there is no PIN column" until the server was restarted, and from then on
+ * every correct PIN was refused as "Invalid phone or PIN" and every customer
+ * was sent to the one-time code because pin-status said they had no PIN.
+ */
 export async function hasPinColumns(): Promise<boolean> {
   if (pinColumnsCached !== null) return pinColumnsCached;
 
@@ -35,13 +52,12 @@ export async function hasPinColumns(): Promise<boolean> {
         LIMIT 1`
     );
     pinColumnsCached = (result.rowCount ?? 0) > 0;
+    return pinColumnsCached;
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
-    logger.warn('Could not probe pin_hash column', { error: error?.message });
-    pinColumnsCached = false;
+    logger.warn('Could not probe pin_hash column — will ask again', { error: error?.message });
+    throw new ApiError(PIN_CHECK_UNAVAILABLE_MESSAGE, 503);
   }
-
-  return pinColumnsCached;
 }
 
 /** Derive a direct DB URL for DDL when Render uses Supabase pooler on :6543. */
@@ -121,7 +137,7 @@ export async function ensurePinColumns(): Promise<boolean> {
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
       logger.warn('Could not add PIN columns automatically', { error: error?.message });
-      pinColumnsCached = false;
+      pinColumnsCached = null; // ask again next time
       return false;
     }
   })();

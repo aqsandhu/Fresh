@@ -26,6 +26,14 @@ router.post(
   authController.sendOtpHandler
 );
 
+// Is this code right? — asked on the code screen of sign-up and forgot-PIN.
+router.post(
+  '/verify-otp',
+  authRateLimiter,
+  validate(authSchemas.verifyOtp),
+  authController.verifyOtpCode
+);
+
 router.post(
   '/verify-login',
   authRateLimiter,

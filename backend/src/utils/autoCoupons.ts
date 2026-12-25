@@ -29,7 +29,7 @@ export async function hasUserCouponsTable(): Promise<boolean> {
   } catch (errCaught: unknown) {
     const err = asCaughtError(errCaught);
     logger.warn('Could not probe user_coupons table', { error: err?.message });
-    userCouponsTableCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return userCouponsTableCached;
 }

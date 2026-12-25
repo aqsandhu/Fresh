@@ -147,7 +147,7 @@ export async function hasRestaurantDeliveryColumns(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe time_slots.audience', { error: error?.message });
-    deliveryColsCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return deliveryColsCached;
 }
@@ -179,7 +179,7 @@ export async function ensureRestaurantDeliveryColumns(): Promise<boolean> {
       logger.warn('Could not apply restaurant-delivery migration — run database/migrations/35 manually', {
         error: error?.message,
       });
-      deliveryColsCached = false;
+      deliveryColsCached = null; // not an answer: ask again next time
       return false;
     } finally {
       await pool.end().catch(() => undefined);

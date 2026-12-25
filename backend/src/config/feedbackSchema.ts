@@ -53,7 +53,7 @@ export async function hasFeedbackTables(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe reviews table', { error: error?.message });
-    feedbackCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return feedbackCached;
 }
@@ -161,7 +161,7 @@ export async function ensureFeedbackTables(): Promise<boolean> {
       logger.warn('Could not apply reviews/complaints migration — run database/migrations/24-reviews-complaints.sql manually', {
         error: error?.message,
       });
-      feedbackCached = false;
+      feedbackCached = null; // not an answer: ask again next time
       return false;
     } finally {
       ensurePromise = null;
@@ -184,7 +184,7 @@ export async function hasComplaintImagesColumn(): Promise<boolean> {
   } catch (errorCaught: unknown) {
     const error = asCaughtError(errorCaught);
     logger.warn('Could not probe complaints.images', { error: error?.message });
-    complaintImagesCached = false;
+    return false; // a failed probe is not remembered: ask again next time
   }
   return complaintImagesCached;
 }
@@ -213,7 +213,7 @@ export async function ensureComplaintImagesColumn(): Promise<boolean> {
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
       logger.warn('Could not add complaints.images column', { error: error?.message });
-      complaintImagesCached = false;
+      complaintImagesCached = null; // not an answer: ask again next time
       return false;
     } finally {
       await pool.end().catch(() => undefined);

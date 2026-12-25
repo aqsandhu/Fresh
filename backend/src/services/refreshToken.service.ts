@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { query } from '../config/database';
+import { ApiError } from '../middleware/errorHandler';
 
 export function hashRefreshToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -51,6 +52,10 @@ export async function persistRefreshToken(
  * so "no row" means revoked/expired/forged — not "table not in use". The old
  * empty-table and on-error `return true` fallbacks turned the revocation
  * check into a no-op exactly when it mattered (DB hiccup, fresh deploy).
+ *
+ * A database error still gives no session, but it answers 503 and not "revoked":
+ * the apps sign the customer out on a refusal, so one lost database connection
+ * used to end good sessions.
  */
 export async function isRefreshTokenAllowed(refreshToken: string): Promise<boolean> {
   try {
@@ -64,7 +69,7 @@ export async function isRefreshTokenAllowed(refreshToken: string): Promise<boole
     );
     return active.rows.length > 0;
   } catch {
-    return false;
+    throw new ApiError('Could not check your session right now. Please try again in a moment.', 503);
   }
 }
 
