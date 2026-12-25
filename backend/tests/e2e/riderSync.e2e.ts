@@ -10,7 +10,7 @@
 import path from 'path';
 
 const DATABASE_URL = process.env.E2E_DATABASE_URL;
-const PORT = process.env.E2E_RIDER_SYNC_PORT || '3995';
+const PORT = process.env.E2E_RIDER_SYNC_PORT || '3990';
 const BASE = `http://localhost:${PORT}`;
 const OTP = '123789';
 const suite = DATABASE_URL ? describe : describe.skip;
