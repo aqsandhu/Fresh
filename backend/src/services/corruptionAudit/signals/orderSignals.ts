@@ -2,6 +2,7 @@
 // Moved out of evidence.ts's single buildEvidence() (W21): each section is now
 // its own function; the code inside is unchanged.
 import { query, type DbRow } from '../../../config/database';
+import { hasOrderStatusHistory } from '../../../config/controlsSchema';
 import { BUSINESS_TZ } from '../../../utils/businessTime';
 import { type AuditCtx, num, r0, r2, pct, rs, cleanLabel, win, day, city, priceOf } from '../evidenceKit';
 import { bump, strengthOf } from '../scoring';
@@ -329,6 +330,10 @@ export async function refunds(ctx: AuditCtx): Promise<void> {
 }
 
 export async function packedOrdersCancelled(ctx: AuditCtx): Promise<void> {
+  // Going back a step clears ready_at; the status history remembers.
+  const packed = (await hasOrderStatusHistory())
+    ? `(o.ready_at IS NOT NULL OR EXISTS (SELECT 1 FROM order_status_history h WHERE h.order_id = o.id AND h.to_status IN ('ready_for_pickup', 'out_for_delivery', 'delivered')))`
+    : 'o.ready_at IS NOT NULL';
   const { P, totals, safe, cust, signal, isAdmin } = ctx;
 
   // ── 4. Packed orders cancelled ─────────────────────────────────────────────
@@ -340,7 +345,7 @@ export async function packedOrdersCancelled(ctx: AuditCtx): Promise<void> {
                  WHERE a.resource_id = o.id::text AND a.status = 'success' AND a.new_data->>'status' = 'cancelled'
                  ORDER BY a.created_at DESC LIMIT 1)) AS actor
          FROM orders o LEFT JOIN users cu ON cu.id = o.user_id
-        WHERE o.status = 'cancelled' AND o.ready_at IS NOT NULL AND o.deleted_at IS NULL
+        WHERE o.status = 'cancelled' AND ${packed} AND o.deleted_at IS NULL
           AND ${win('o.cancelled_at')} AND ${city('o.city_id')}
         ORDER BY o.total_amount DESC`,
       P

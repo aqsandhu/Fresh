@@ -4,7 +4,7 @@
 
 import { asCaughtError } from '../../utils/caughtError';
 import { Request, Response } from 'express';
-import { query, withTransaction } from '../../config/database';
+import { query } from '../../config/database';
 import { asyncHandler } from '../../middleware';
 import {
   successResponse,
@@ -13,13 +13,12 @@ import {
   createdResponse,
 } from '../../utils/response';
 import { resolveCityScope, cityIdClause, cityRowInScope, orderInScope } from '../../utils/cityScope';
-import { emitOrderUpdate, emitOrderEventToAdmins, emitToCityAdmins } from '../../config/socket';
-import { setStatusContext } from '../../utils/orderStatusContext';
-import { hasOrderStatusHistory } from '../../config/controlsSchema';
-import { isValidOrderTransition, ORDER_STATUS_TIMESTAMPS, restoreOrderInventory } from '../../utils/orderStatus';
+import { emitOrderEventToAdmins, emitToCityAdmins } from '../../config/socket';
 import { upsertGlobalSiteSetting } from '../../utils/siteSettings';
 import { deliveryFigure, placeRestaurantOrder } from '../../utils/restaurantOrders';
-import { commitOrderSaleOnDelivery } from '../../utils/systemStock';
+import { changeOf, requestForOne, sendStatusError } from './orders/status';
+import { gradeMilestoneOnDelivery } from './orders/shared';
+import { changeOrderStatus } from '../../utils/orderStatusChange';
 import { assignRiderToOrder } from '../../utils/assignRiderToOrder';
 import logger from '../../utils/logger';
 import { isTodaySql } from '../../utils/businessTime';
@@ -291,7 +290,7 @@ export const updateRestaurantOrderStatus = asyncHandler(async (req: Request, res
   // it validates the rider (verified / active / same city), enforces the status
   // transition, snapshots the per-slot delivery charge, flips the rider to busy
   // and swaps the rider_task, then emits events. Never a bare rider_id write.
-  if (rider_id) {
+  if (rider_id && !status) {
     try {
       const { order } = await assignRiderToOrder(id, rider_id, req.user?.id);
       emitOrderEventToAdmins(id, 'order:status_updated', {
@@ -313,78 +312,18 @@ export const updateRestaurantOrderStatus = asyncHandler(async (req: Request, res
 
   if (!status) return errorResponse(res, 'Nothing to update', 400);
 
-  let updated;
+  // A status goes through the same rules as every other order (reason, second
+  // person, rider task, cash holder): this address used to skip them all.
+  req.body = { status, reason_code: req.body.reason_code, reason: req.body.reason, rider_id, goods_returned: req.body.goods_returned };
   try {
-    updated = await withTransaction(async (client) => {
-      const cur = await client.query(
-        `SELECT id, status, time_slot_id, restaurant_id, stock_reserved, requested_delivery_date
-           FROM orders
-          WHERE id = $1 AND restaurant_id IS NOT NULL AND deleted_at IS NULL
-          FOR UPDATE`,
-        [id]
-      );
-      if (cur.rows.length === 0) {
-        throw Object.assign(new Error('Restaurant order not found'), { http: 404 });
-      }
-
-      const current = cur.rows[0];
-      if (!isValidOrderTransition(current.status, status)) {
-        throw Object.assign(
-          new Error(`Cannot change status from ${current.status} to ${status}`),
-          { http: 400 }
-        );
-      }
-      if (await hasOrderStatusHistory()) await setStatusContext(client, { actorId: req.user?.id, actorRole: 'office' });
-      const sets: string[] = ['updated_at = NOW()', 'status = $1'];
-      const params: unknown[] = [status];
-      const tsCol = ORDER_STATUS_TIMESTAMPS[status as keyof typeof ORDER_STATUS_TIMESTAMPS];
-      if (tsCol && current.status !== status) sets.push(`${tsCol} = NOW()`); // A38
-
-      params.push(id);
-      const result = await client.query(
-        `UPDATE orders SET ${sets.join(', ')} WHERE id = $${params.length}
-          RETURNING id, order_number, status, rider_id`,
-        params
-      );
-
-      if (status === 'cancelled' && current.status !== 'cancelled') {
-        await restoreOrderInventory(client, current);
-      }
-      if (status === 'delivered' && current.status !== 'delivered') {
-        await commitOrderSaleOnDelivery(client, id);
-      }
-
-      return result.rows[0];
-    });
+    const out = await changeOrderStatus(requestForOne(req, id), id, changeOf(req));
+    if (!out) return notFoundResponse(res, 'Restaurant order not found');
+    if (out.changed && out.order.status === 'delivered') gradeMilestoneOnDelivery(out.order);
+    const { id: orderId, order_number, status: now, rider_id: rider } = out.order as typeof out.order & { rider_id: string | null };
+    return successResponse(res, { id: orderId, order_number, status: now, rider_id: rider, warning: out.warning }, 'Order updated');
   } catch (errCaught: unknown) {
-    const err = asCaughtError(errCaught);
-    if (err?.http === 404) return notFoundResponse(res, err.message);
-    if (err?.http === 400) return errorResponse(res, err.message, 400);
-    throw err;
+    return sendStatusError(res, errCaught);
   }
-
-  if (!updated) {
-    return notFoundResponse(res, 'Restaurant order not found');
-  }
-
-  logger.info('Restaurant order updated', { orderId: id, by: req.user?.id, status, rider_id });
-  if (status) {
-    emitOrderUpdate(id, {
-      orderId: id,
-      orderNumber: updated.order_number,
-      status,
-      updatedBy: req.user?.id,
-      updatedAt: new Date().toISOString(),
-    });
-    emitOrderEventToAdmins(id, 'order:status_updated', {
-      orderId: id,
-      orderNumber: updated.order_number,
-      status,
-      source: 'restaurant',
-      updatedBy: req.user?.id,
-    });
-  }
-  return successResponse(res, updated, 'Order updated');
 });
 
 /** GET /api/admin/restaurants/dashboard — restaurant order stats, city-scoped. */

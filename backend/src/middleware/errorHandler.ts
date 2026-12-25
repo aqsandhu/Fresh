@@ -248,6 +248,12 @@ export const notFoundHandler = (
  * and reaches error monitoring.
  */
 export function clientInputError(err: any, req: Request): ApiError | null {
+  // Two people changed the same order / rider at the same moment and Postgres
+  // stopped one of them (deadlock / serialization). Nothing of it was saved.
+  // 503, not 409: the rider app sends a 503 again by itself.
+  if (err && (err.code === '40P01' || err.code === '40001')) {
+    return new ApiError('Someone else was changing this at the same moment. Please try again.', 503);
+  }
   // G36: a number too big for its column (SQLSTATE 22003) — a typo like
   // 1,000,000,000,000 in a money box. Only when the request itself carries a
   // huge number; an overflow of our own making stays a 500. A phone number

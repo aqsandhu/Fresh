@@ -96,6 +96,21 @@ function timestampSql(to: string): string {
   return `, ${sets.join(', ')}`;
 }
 
+/**
+ * Did the goods ever leave the shelf? Going back a step clears the step times,
+ * so the written history decides: otherwise "ready → confirmed → cancelled"
+ * would cancel packed goods with no second person.
+ */
+async function wasEverPacked(client: PoolClient, o: LockedOrder, historyReady: boolean): Promise<boolean> {
+  if (o.ready_at || o.status === 'out_for_delivery') return true;
+  if (!historyReady) return false;
+  const h = await client.query(
+    `SELECT 1 FROM order_status_history WHERE order_id = $1 AND to_status IN ('ready_for_pickup', 'out_for_delivery', 'delivered') LIMIT 1`,
+    [o.id]
+  );
+  return h.rows.length > 0;
+}
+
 async function guardUndoDelivered(client: PoolClient, o: LockedOrder): Promise<void> {
   if (o.ocp_id) refuse(409, 'This order was delivered by a collection point. Use the complaint refund or a replacement instead.');
   if (o.delivered_at && Date.now() - new Date(o.delivered_at).getTime() > 7 * 24 * 3600 * 1000) {
@@ -178,7 +193,7 @@ export async function changeOrderStatus(req: Request, orderId: string, c: Status
     let approval: { approvedBy: string | null; approvedAt: string | null } = { approvedBy: null, approvedAt: null };
     if (undoDelivered) {
       approval = await secondPerson(client, req, total, 'delivery_undo', `taking back "delivered" on order #${o.order_number}`, true);
-    } else if (to === 'cancelled' && (o.ready_at || from === 'out_for_delivery')) {
+    } else if (to === 'cancelled' && (await wasEverPacked(client, o, historyReady))) {
       approval = await secondPerson(client, req, total, 'packed_cancel', `cancelling packed order #${o.order_number}`);
     }
 

@@ -16,7 +16,7 @@ import { hasOrderStatusHistory } from '../../../config/controlsSchema';
 import { gradeMilestoneOnDelivery } from './shared';
 
 /** StatusChangeError / assignment errors → the answer the panel shows. */
-function sendStatusError(res: Response, errCaught: unknown): void {
+export function sendStatusError(res: Response, errCaught: unknown): void {
   const err = asCaughtError(errCaught);
   if (err?.http === 404) return notFoundResponse(res, err.message);
   if (err?.http) {
@@ -26,7 +26,7 @@ function sendStatusError(res: Response, errCaught: unknown): void {
   throw errCaught;
 }
 
-const changeOf = (req: Request): StatusChange => ({
+export const changeOf = (req: Request): StatusChange => ({
   status: req.body.status,
   reasonCode: req.body.reason_code ?? null,
   reason: req.body.reason ?? null,
@@ -104,7 +104,7 @@ export const closeOrderGoodsDue = asyncHandler(async (req: Request, res: Respons
 });
 
 /** This order's own request, so an entry of a batch can wait in the approval queue by itself. */
-function requestForOne(req: Request, id: string): Request {
+export function requestForOne(req: Request, id: string): Request {
   const { order_ids: _all, ...body } = req.body as Record<string, unknown>;
   return Object.assign(Object.create(req) as Request, {
     params: { id }, body, method: 'PUT', baseUrl: req.baseUrl, route: { path: '/orders/:id/status' },

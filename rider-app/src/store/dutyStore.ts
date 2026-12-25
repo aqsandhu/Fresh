@@ -25,6 +25,7 @@ import {
   startBackgroundTracking,
   stopBackgroundTracking,
   getLastKnownLocation,
+  sayAliveIfDue,
   worthSending,
   markSent,
   forgetSent,
@@ -108,10 +109,12 @@ export const useDutyStore = create<DutyState>()(
       const onTimer = async () => {
         const location = await get().checkLocation();
         const { isOnDuty, lastFix, lastSentAt } = get();
-        if (!isOnDuty || !lastFix || (location && !location.ready)) return;
+        if (!isOnDuty || (location && !location.ready)) return;
+        if (Date.now() - (lastSentAt ?? 0) < HEARTBEAT_MS) return;
         // Older than that, "he is here" would no longer be true.
-        if (Date.now() - (lastFix.timestamp ?? 0) > OLDEST_HEARTBEAT_MS) return;
-        if (Date.now() - (lastSentAt ?? 0) >= HEARTBEAT_MS && worthSending(lastFix)) sendQuietly(lastFix);
+        const fresh = lastFix && Date.now() - (lastFix.timestamp ?? 0) <= OLDEST_HEARTBEAT_MS;
+        if (lastFix && fresh && worthSending(lastFix)) sendQuietly(lastFix);
+        else await sayAliveIfDue();
       };
 
       const startTracking = async () => {

@@ -20,7 +20,7 @@ const mockLoc = {
 jest.mock('expo-location', () => new Proxy({}, { get: (_t, key) => (key === '__esModule' ? true : (mockLoc as Record<string | symbol, unknown>)[key]) }));
 // defineTask runs while the module loads — read its handler from the mock's calls.
 jest.mock('expo-task-manager', () => ({ __esModule: true, defineTask: jest.fn(), isTaskDefined: jest.fn(() => true) }));
-const mockAuth = { updateLocation: jest.fn(async () => undefined) };
+const mockAuth = { updateLocation: jest.fn(async () => undefined), stillAlive: jest.fn(async () => undefined) };
 jest.mock('../src/services/auth.service', () => ({ __esModule: true, get default() { return mockAuth; } }));
 
 import { Alert, Linking, Platform } from 'react-native';
@@ -183,6 +183,24 @@ describe('background', () => {
     expect(mockAuth.updateLocation).not.toHaveBeenCalled();
     mockAuth.updateLocation.mockRejectedValueOnce(new Error('offline'));
     await expect(backgroundTask({ data: { locations: [position(10)] } })).resolves.toBeUndefined();
+  });
+});
+
+describe('indoors, no position good enough', () => {
+  const rough = { data: { locations: [position(MAX_ACCURACY_FOR_TRACKING + 1)] } };
+  it('says "still here" at most every two minutes, without a position; tried again after a failure', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(10_000_000);
+    mockAuth.stillAlive.mockRejectedValueOnce(new Error('offline'));
+    await backgroundTask(rough);
+    await backgroundTask(rough);
+    await backgroundTask(rough);
+    expect(mockAuth.stillAlive).toHaveBeenCalledTimes(2); // the failed one, then one that worked
+    now.mockReturnValue(10_000_000 + HEARTBEAT_MS);
+    await backgroundTask(rough);
+    expect(mockAuth.stillAlive).toHaveBeenCalledTimes(3);
+    expect(mockAuth.updateLocation).not.toHaveBeenCalled();
+    now.mockRestore();
   });
 });
 

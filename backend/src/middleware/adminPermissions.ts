@@ -203,6 +203,8 @@ function resolveRequiredPermissions(
   }
   // Restaurant (B2B) accounts — review requests + manage approved restaurants.
   if (p.startsWith('/restaurants')) {
+    // Its own address for the same act: the same permissions as any order.
+    if (/^\/restaurants\/orders\/[^/]+\/status$/.test(p)) return [body?.status === 'cancelled' ? 'orders.cancel' : 'orders.update'];
     return m === 'GET'
       ? ['restaurants.view', 'restaurants.manage']
       : ['restaurants.manage'];
@@ -335,7 +337,7 @@ function resolveRequiredPermissions(
  * before validation: only `rider_id` counts, the status rules drop `riderId`.
  */
 const assignsRiderToo = (path: string, body: unknown): boolean =>
-  /^\/orders\/(bulk-status|[^/]+\/status)$/.test(plainRoutePath(path)) && Boolean((body as { rider_id?: unknown } | undefined)?.rider_id);
+  /^(\/restaurants)?\/orders\/(bulk-status|[^/]+\/status)$/.test(plainRoutePath(path)) && Boolean((body as { rider_id?: unknown } | undefined)?.rider_id);
 
 export const enforceAdminPermissions = (
   req: Request,

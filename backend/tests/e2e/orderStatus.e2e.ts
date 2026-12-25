@@ -435,6 +435,87 @@ suite('real database — the order status list', () => {
     });
   });
 
+  describe('ways round the second person (found in review, 25 Dec)', () => {
+    const DEAR = 4000; // × 2 = Rs 8,000, above the day's limit
+    it('packed, put back a step, then cancelled: still waits for a second person', async () => {
+      const p = await newProduct(DEAR);
+      const id = await place(p, 2);
+      await ok(id, { status: 'ready_for_pickup' }, staff.token);
+      await ok(id, { status: 'confirmed', reason_code: 'wrong_click' }, staff.token);
+      expect((await move(id, { status: 'cancelled', reason_code: 'customer_asked' }, staff.token)).status).toBe(202);
+      expect(await order(id)).toMatchObject({ status: 'confirmed' });
+      expect(await stock(p)).toBe('50/2');
+    });
+
+    it('the restaurant address for a status has the same rules', async () => {
+      const boss = await makeStaff([...DESK, 'restaurants.manage']);
+      const shopOnly = await makeStaff(['restaurants.view', 'restaurants.manage']);
+      const p = await newProduct(DEAR);
+      const id = await place(p, 2);
+      const rest = await one(`insert into restaurants (business_name, owner_name, phone, pin_hash, status, city_id, city) values ($1, 'Owner', $2, 'x', 'approved', $3, 'Gujrat') returning id`,
+        [`Status Diner ${tag}`, `+92${phone().slice(1)}`, cityId]);
+      await db.query(`update orders set restaurant_id = $2 where id = $1`, [id, rest]);
+      const put = (body: Record<string, unknown>, token: string) => api('PUT', `/admin/restaurants/orders/${id}/status`, token, body, H);
+      expect((await put({ status: 'confirmed' }, shopOnly.token)).status).toBe(403);
+      expect((await put({ status: 'ready_for_pickup' }, boss.token)).status).toBe(200);
+      expect(await put({ status: 'cancelled' }, boss.token)).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } });
+      expect((await put({ status: 'cancelled', reason_code: 'customer_asked' }, boss.token)).status).toBe(202);
+      expect(await stock(p)).toBe('50/2');
+      const req = await one(`select id from approval_requests where status = 'pending' and requested_by = $1 order by requested_at desc limit 1`, [boss.id]);
+      expect((await api('POST', `/admin/approvals/${req}/approve`, owner, {}, H)).status).toBe(200);
+      expect(await order(id)).toMatchObject({ status: 'cancelled' });
+      expect(await stock(p)).toBe('50/0');
+    });
+
+    it('sold while the books showed an empty shelf, undone, cancelled: no stock appears from nowhere', async () => {
+      const p = await newProduct();
+      const id = await place(p, 2);
+      await db.query(`update products set stock_quantity = 0 where id = $1`, [p]);
+      await ok(id, { status: 'delivered', reason_code: 'picked_up_at_shop' });
+      await ok(id, { status: 'ready_for_pickup', reason_code: 'not_delivered' });
+      expect(await stock(p)).toBe('0/2');
+      await ok(id, { status: 'cancelled', reason_code: 'customer_asked' });
+      expect(await stock(p)).toBe('0/0');
+    });
+
+    it('a rider with the goods of a cancelled order cannot be deleted; a customer with an open order neither, and sales stay', async () => {
+      const r3 = await makeRider(3);
+      const p = await newProduct();
+      const id = await onRoad(p, 1, r3);
+      await ok(id, { status: 'cancelled', reason_code: 'refused_at_door', goods_returned: false });
+      expect(await api('DELETE', `/admin/riders/${r3.id}`, owner, undefined, H)).toMatchObject({ status: 409 });
+      expect((await api('POST', `/admin/orders/${id}/goods-due`, owner, { outcome: 'returned' }, H)).status).toBe(200);
+      expect((await api('DELETE', `/admin/riders/${r3.id}`, owner, undefined, H)).status).toBe(200);
+
+      const buyer = await one(`insert into users (phone, full_name, role, is_phone_verified) values ($1, 'Status Leaver', 'customer', true) returning id`, [`+92${phone().slice(1)}`]);
+      const [open, sold] = [await place(p, 1), await place(p, 1)];
+      await ok(sold, { status: 'delivered', reason_code: 'picked_up_at_shop' });
+      await db.query(`update orders set user_id = $1 where id = any($2::uuid[])`, [buyer, [open, sold, id]]);
+      const del = () => api('DELETE', `/admin/customers/${buyer}`, owner, { delete_orders: true }, H);
+      expect((await del()).status).toBe(409);
+      await ok(open, { status: 'cancelled', reason_code: 'duplicate' });
+      expect((await del()).status).toBe(200);
+      const left = await rows(`select id from orders where user_id = $1 and deleted_at is null`, [buyer]);
+      expect(left.map((o) => o.id)).toEqual([sold]);
+    });
+
+    it('rider and office at the same moment: one of them wins, nobody gets a server error', async () => {
+      for (let i = 0; i < 5; i++) {
+        const p = await newProduct();
+        const id = await onRoad(p, 2);
+        const task = await one(`select id from rider_tasks where order_id = $1`, [id]);
+        await api('PUT', `/rider/tasks/${task}/pickup`, r1.token, {});
+        const both = await Promise.all([
+          api('PUT', `/rider/tasks/${task}/deliver`, r1.token, {}),
+          move(id, i % 2 ? { status: 'cancelled', reason_code: 'unreachable', goods_returned: true } : { status: 'delivered' }),
+        ]);
+        expect(both.map((b) => b.status).filter((x) => ![200, 409, 503].includes(x))).toEqual([]);
+        const s = (await order(id)).status;
+        expect(await stock(p)).toBe(s === 'delivered' ? '48/0' : '50/0');
+      }
+    });
+  });
+
   describe('who may do what, and the record', () => {
     it('permissions hold however the address is written; another city’s order is not found', async () => {
       const id = await place(await newProduct());
@@ -464,6 +545,7 @@ suite('real database — the order status list', () => {
       expect((await api('PUT', `/rider/tasks/${task}/deliver`, r1.token, {})).status).toBe(200);
       expect((await history(b)).pop()).toMatchObject({ to_status: 'delivered', actor_role: 'rider', cash_with: 'rider', rider_id: r1.id });
       await expect(db.query(`update order_status_history set to_status = 'pending' where order_id = $1`, [b])).rejects.toThrow(/cannot be changed/);
+      await expect(db.query(`update order_status_history set actor_id = $2 where order_id = $1 and actor_id is not null`, [b, customerId])).rejects.toThrow(/cannot be changed/);
       const seen = (await api('GET', `/admin/orders/${b}`, owner, undefined, H)).data;
       expect((seen.order ?? seen).status_history.pop()).toMatchObject({ to_status: 'delivered', actor_role: 'rider' });
     });
@@ -486,6 +568,13 @@ suite('real database — the order status list', () => {
       expect(await one(`select status from riders where id = $1`, [r2.id])).not.toBe('offline');
       await db.query(`update riders set location_heartbeat_since = now() - interval '30 minutes', location_updated_at = now() - interval '25 minutes' where id = $1`, [r2.id]);
       await db.query(`update riders set status = 'available', location_heartbeat_since = null, location_updated_at = now() - interval '3 hours' where id = $1`, [r1.id]);
+      // indoors: no usable position, but the phone says it is there
+      const pinAt = await one(`select location_updated_at::text from riders where id = $1`, [r2.id]);
+      expect((await api('PUT', '/rider/location/alive', r2.token, {})).status).toBe(200);
+      await endDutyOfSilentRiders();
+      expect(await one(`select status from riders where id = $1`, [r2.id])).not.toBe('offline');
+      expect(await one(`select location_updated_at::text from riders where id = $1`, [r2.id])).toBe(pinAt);
+      await db.query(`update riders set location_heartbeat_since = now() - interval '30 minutes' where id = $1`, [r2.id]);
       await endDutyOfSilentRiders();
       expect(await one(`select status from riders where id = $1`, [r2.id])).toBe('offline');
       expect(await one(`select status from riders where id = $1`, [r1.id])).toBe('available');

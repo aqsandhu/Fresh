@@ -50,6 +50,7 @@ export const setTrackingHandlers = (next: TrackingHandlers): void => {
   handlers = next;
 };
 
+let lastAlive = 0;
 let lastSent: { fix: LocationFix; at: number } | null = null;
 
 export const markSent = (fix: LocationFix): void => {
@@ -58,6 +59,7 @@ export const markSent = (fix: LocationFix): void => {
 };
 export const forgetSent = (): void => {
   lastSent = null;
+  lastAlive = 0;
 };
 /** Good enough, and either he moved or the last one is two minutes old. */
 export const worthSending = (fix: LocationFix): boolean => {
@@ -65,6 +67,23 @@ export const worthSending = (fix: LocationFix): boolean => {
   // A few seconds early is fine: positions come every 10 s, not to the second.
   if (!lastSent || Date.now() - lastSent.at >= HEARTBEAT_MS - TRACK_INTERVAL_MS) return true;
   return haversineMeters(lastSent.fix, fix) >= SEND_AFTER_DISTANCE_M;
+};
+
+/**
+ * No position worth sending for two minutes (indoors, weak GPS): tell the
+ * office the phone is still there, so it does not end the duty as "silent".
+ */
+export const sayAliveIfDue = async (): Promise<void> => {
+  const last = Math.max(lastAlive, lastSent?.at ?? 0);
+  if (Date.now() - last < HEARTBEAT_MS - TRACK_INTERVAL_MS) return;
+  const before = lastAlive;
+  lastAlive = Date.now();
+  try {
+    await authService.stillAlive();
+  } catch (err) {
+    lastAlive = before; // asked again with the next position or timer
+    console.warn('[Location] sign of life not sent:', err);
+  }
 };
 
 // ── Background task (module scope: must be defined at import time) ──────────
@@ -78,7 +97,10 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
   const locations = (data as { locations?: Location.LocationObject[] } | undefined)?.locations;
   if (!locations?.length) return;
   const best = toFix(locations.reduce((a, b) => ((a.coords.accuracy ?? 9999) <= (b.coords.accuracy ?? 9999) ? a : b)));
-  if (!worthSending(best)) return;
+  if (!worthSending(best)) {
+    await sayAliveIfDue();
+    return;
+  }
   try {
     await authService.updateLocation(best.latitude, best.longitude, best.accuracy);
     markSent(best);

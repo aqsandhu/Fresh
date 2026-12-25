@@ -455,9 +455,19 @@ export const deleteRider = asyncHandler(async (req: Request, res: Response) => {
 
   const cashFlags = await cashSqlFlags();
   const handInsReady = await hasRiderCashHandIns();
+  const goodsReady = await hasOrderStatusHistory();
   const out = await withTransaction(async (client): Promise<{ user_id?: string; refused?: string } | null> => {
     const rider = await client.query('SELECT user_id FROM riders WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
     if (rider.rows.length === 0) return null;
+    // Again, now that nobody can give him a task: one may have come meanwhile.
+    const live = await client.query(`SELECT COUNT(*)::int AS n FROM rider_tasks WHERE rider_id = $1 AND status IN ('assigned', 'in_progress')`, [id]);
+    if (Number(live.rows[0]?.n) > 0) return { refused: 'This rider was just given a task. Reassign or close it before deleting the rider.' };
+    const goods = goodsReady
+      ? await client.query(`SELECT order_number FROM orders WHERE goods_due_rider_id = $1 AND goods_due_outcome IS NULL AND deleted_at IS NULL LIMIT 1`, [id])
+      : { rows: [] };
+    if (goods.rows.length > 0) {
+      return { refused: `This rider still has the goods of cancelled order #${goods.rows[0].order_number}. Close that in Orders before deleting the rider.` };
+    }
     const waiting = handInsReady
       ? await client.query(`SELECT declared_amount FROM rider_cash_hand_ins WHERE rider_id = $1 AND status = 'waiting'`, [id])
       : { rows: [] };

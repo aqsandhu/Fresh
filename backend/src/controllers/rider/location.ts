@@ -123,6 +123,24 @@ export const updateLocation = asyncHandler(async (req: Request, res: Response) =
   successResponse(res, null, 'Location updated successfully');
 });
 
+/**
+ * The phone is on and allowed to follow him, but has no position good enough to
+ * send (a basement, a back room). Without this he would be taken off duty as
+ * silent after 20 minutes (utils/riderSilence.ts). Moves no pin and never says
+ * that his last position is fresh.
+ * PUT /api/rider/location/alive
+ */
+export const stillAlive = asyncHandler(async (req: Request, res: Response) => {
+  if (await hasOrderStatusHistory()) {
+    await query(
+      `UPDATE riders SET location_heartbeat_since = NOW()
+        WHERE user_id = $1 AND deleted_at IS NULL AND location_heartbeat_since IS NOT NULL`,
+      [req.user!.id]
+    );
+  }
+  successResponse(res, { ok: true }, 'OK');
+});
+
 /** Why the rider's phone ended the duty by itself (sent by the rider app). */
 const OFF_DUTY_REASONS: Record<string, string> = {
   location_off: 'location is switched off on the phone',

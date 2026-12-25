@@ -93,6 +93,11 @@ class AuthService {
     }
   }
 
+  /** "Still here", without a position (none good enough): keeps the duty. */
+  async stillAlive(): Promise<void> {
+    await apiService.put<ApiResponse<void>>('/rider/location/alive', {});
+  }
+
   async registerPushToken(token: string): Promise<void> {
     const response = await apiService.put<ApiResponse<void>>('/rider/fcm-token', { token });
     if (!response?.success) {

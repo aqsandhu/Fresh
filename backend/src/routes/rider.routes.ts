@@ -99,6 +99,9 @@ router.put(
   riderController.updateLocation
 );
 
+// "Still here" from a phone with no usable position (indoors): no pin moves.
+router.put('/location/alive', riderLocationRateLimiter, riderController.stillAlive);
+
 // Status updates
 router.put('/status', riderController.updateStatus);
 router.put('/fcm-token', riderController.updateFcmToken);

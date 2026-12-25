@@ -95,6 +95,13 @@ BEGIN
      (OLD.order_id, OLD.from_status, OLD.to_status, OLD.reason_code, OLD.reason, OLD.cash_with, OLD.goods_returned, OLD.created_at) THEN
     RAISE EXCEPTION 'order_status_history rows cannot be changed';
   END IF;
+  -- A person's id may only be cleared (their account was removed), never swapped.
+  IF (NEW.actor_id IS NOT NULL AND NEW.actor_id IS DISTINCT FROM OLD.actor_id)
+     OR (NEW.approved_by IS NOT NULL AND NEW.approved_by IS DISTINCT FROM OLD.approved_by)
+     OR (NEW.rider_id IS NOT NULL AND NEW.rider_id IS DISTINCT FROM OLD.rider_id)
+     OR NEW.actor_role IS DISTINCT FROM OLD.actor_role THEN
+    RAISE EXCEPTION 'order_status_history rows cannot be changed';
+  END IF;
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;

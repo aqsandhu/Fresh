@@ -2,7 +2,7 @@
 // only with location on + "all the time" + precise, ends by itself the moment
 // one of them is gone (the office is told why), and never starts by itself.
 // Only expo-location, the server and the socket are fakes here.
-const mockServer = { updateDutyStatus: jest.fn(), updateLocation: jest.fn(), getProfile: jest.fn() };
+const mockServer = { updateDutyStatus: jest.fn(), updateLocation: jest.fn(), stillAlive: jest.fn(async () => undefined), getProfile: jest.fn() };
 jest.mock('../src/services/auth.service', () => ({ __esModule: true, get default() { return mockServer; } }));
 const mockSocket = { connect: jest.fn(), emitLocation: jest.fn(), disconnect: jest.fn() };
 jest.mock('../src/services/socket.service', () => ({ __esModule: true, get default() { return mockSocket; }, get socketService() { return mockSocket; } }));
@@ -246,6 +246,8 @@ describe('positions', () => {
     // …but an old position is not passed off as today's.
     await pass(30 * 60_000);
     expect(mockSocket.emitLocation.mock.calls.length).toBeLessThan(8);
+    // From then on only "still here", so the office does not end the duty as silent.
+    expect(mockServer.stillAlive.mock.calls.length).toBeGreaterThan(5);
   });
 
   it('no live connection: over the normal route; not sent = tried again with the next one', async () => {

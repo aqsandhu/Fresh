@@ -283,8 +283,12 @@ export async function undoWeighInStock(client: PoolClient, orderId: string): Pro
  * reservation model (nothing booked as sale → nothing to undo).
  */
 export async function undoOrderSale(client: PoolClient, orderId: string): Promise<boolean> {
+  // Any sale row counts, also one of 0 (sold while the books showed an empty
+  // shelf): the order must hold its goods again, or a later cancel would add
+  // stock that was never taken off.
+  const booked = await client.query(`SELECT 1 FROM stock_movements WHERE ref_order_id = $1 AND reason = 'sale' LIMIT 1`, [orderId]);
+  if (booked.rows.length === 0) return false;
   const sold = await orderLedger(client, orderId, 'sale');
-  if (sold.length === 0) return false;
   for (const l of sold) {
     await bookOnHand(client, { productId: l.productId, quality: l.quality, units: -l.net, reason: 'sale', orderId, note: 'sale undone: marked delivered by mistake' });
   }

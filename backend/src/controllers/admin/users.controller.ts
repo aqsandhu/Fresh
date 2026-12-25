@@ -431,6 +431,18 @@ export const deleteCustomer = asyncHandler(async (req: Request, res: Response) =
     return notFoundResponse(res, 'Customer not found');
   }
 
+  // The orders are part of the books: a live one holds stock and a rider, a
+  // delivered one is a sale and maybe cash a rider still owes. Only cancelled
+  // orders can go with the customer (deleteOrder refuses the same).
+  if (delete_orders) {
+    const live = await query(
+      `SELECT COUNT(*)::int AS n FROM orders WHERE user_id = $1 AND deleted_at IS NULL AND status NOT IN ('delivered', 'cancelled', 'refunded')`,
+      [id]
+    );
+    const open = Number(live.rows[0]?.n) || 0;
+    if (open > 0) return errorResponse(res, `This customer has ${open} open order(s). Deliver or cancel them first.`, 409);
+  }
+
   let deletedOrders = 0;
   let deletedAddresses = 0;
 
@@ -438,7 +450,7 @@ export const deleteCustomer = asyncHandler(async (req: Request, res: Response) =
     if (delete_orders) {
       const orderResult = await client.query(
         `UPDATE orders SET deleted_at = NOW(), updated_at = NOW()
-         WHERE user_id = $1 AND deleted_at IS NULL
+         WHERE user_id = $1 AND deleted_at IS NULL AND status = 'cancelled'
          RETURNING id`,
         [id]
       );
