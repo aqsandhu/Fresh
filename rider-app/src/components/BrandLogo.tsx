@@ -1,57 +1,81 @@
 import React, { useEffect, useState } from 'react';
-import { Image, StyleSheet, View, Text, ImageStyle } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
 import { fetchBrandLogoUrl } from '../services/brand.service';
-import { colors, radius } from '../theme';
+import { colors, radius, spacing, shadow } from '../theme';
 
-interface BrandLogoProps {
-  height?: number;
-  imageStyle?: ImageStyle;
-}
+const BUNDLED = require('../../assets/icon.png');
+/** Widest logo shown at full height; a longer one gets lower instead of wider. */
+const MAX_RATIO = 2.8;
+/** A thin grey edge: hardly seen on a dark logo, but it draws a white one on the white plate. */
+const EDGE = [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const;
 
-export const BrandLogo: React.FC<BrandLogoProps> = ({ height = 64, imageStyle }) => {
+/**
+ * The shop's logo on a white plate, so it reads on any background. The logo
+ * that ships with the app shows until the office's own has really loaded, and
+ * stays when that cannot be loaded.
+ */
+export const BrandLogo: React.FC<{ height?: number }> = ({ height = 88 }) => {
   const [url, setUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  /** Width / height of the office's logo; null until its picture is there. */
+  const [ratio, setRatio] = useState<number | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    fetchBrandLogoUrl().then((u) => {
-      if (!cancelled) {
-        setUrl(u);
-        setLoading(false);
-      }
+    let alive = true;
+    void fetchBrandLogoUrl().then((u) => {
+      if (alive) setUrl(u);
     });
     return () => {
-      cancelled = true;
+      alive = false;
     };
   }, []);
 
-  if (loading) {
-    return <View style={[styles.placeholder, { height, width: height * 1.5 }]} />;
-  }
-
-  if (!url) {
-    return (
-      <View style={[styles.fallback, { height, width: height, borderRadius: height / 4 }]}>
-        <Text style={[styles.fallbackText, { fontSize: height * 0.38 }]}>FB</Text>
-      </View>
-    );
-  }
+  const shown = ratio !== null;
+  const width = height * Math.min(Math.max(ratio ?? 1, 1), MAX_RATIO);
 
   return (
-    <Image
-      source={{ uri: url }}
-      style={[styles.img, { height }, imageStyle]}
-      resizeMode="contain"
-      accessibilityLabel="Fresh Bazar logo"
-    />
+    <View style={styles.plate} accessible accessibilityRole="image" accessibilityLabel="Fresh Bazar">
+      <View style={[styles.box, { width, height }]}>
+        {/* The app icon has a wide empty border; enlarged, its drawing fills the plate. */}
+        {!shown ? <Image source={BUNDLED} style={{ width: height * 1.4, height: height * 1.4 }} resizeMode="contain" testID="brand-logo-bundled" /> : null}
+        {url && shown
+          ? EDGE.map(([x, y]) => (
+              <Image key={`${x}${y}`} source={{ uri: url }} style={[styles.fill, styles.edge, { transform: [{ translateX: x }, { translateY: y }] }]} resizeMode="contain" />
+            ))
+          : null}
+        {url ? (
+          <Image
+            source={{ uri: url }}
+            style={[styles.fill, { opacity: shown ? 1 : 0 }]}
+            resizeMode="contain"
+            onLoad={({ nativeEvent }) => {
+              const { width: w, height: h } = nativeEvent?.source ?? {};
+              setRatio(w && h ? w / h : 1);
+            }}
+            onError={() => {
+              setUrl(null);
+              setRatio(null);
+            }}
+            testID="brand-logo-remote"
+          />
+        ) : null}
+      </View>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  img: { alignSelf: 'center', width: undefined, maxWidth: '100%', aspectRatio: 2.5 },
-  placeholder: { alignSelf: 'center', backgroundColor: colors.gray100, borderRadius: radius.md },
-  fallback: { alignSelf: 'center', backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  fallbackText: { fontWeight: '800', color: colors.white },
+  plate: {
+    alignSelf: 'center',
+    maxWidth: '100%',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderRadius: radius.xl,
+    backgroundColor: colors.white,
+    ...shadow.raised,
+  },
+  box: { maxWidth: '100%', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  fill: { position: 'absolute', top: 1, bottom: 1, left: 1, right: 1 },
+  edge: { tintColor: colors.gray500, opacity: 0.55 },
 });
 
 export default BrandLogo;

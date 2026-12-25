@@ -5,7 +5,6 @@ import {
   StyleSheet,
   TextInput,
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   TouchableOpacity,
 } from 'react-native';
@@ -13,6 +12,8 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useT } from '../../i18n';
+import { useKeyboardOpen } from '../../hooks/useKeyboardOpen';
+import { BrandLogo } from '../../components/BrandLogo';
 import Button from '../../components/Button';
 import { Banner } from '../../components/ui';
 import { colors, radius, spacing, typography, shadow, TOUCH_TARGET } from '../../theme';
@@ -45,6 +46,8 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
   const [fieldError, setFieldError] = useState<{ phone?: string; code?: string; password?: string; confirm?: string }>({});
   const [resendIn, setResendIn] = useState(0);
   const codeRef = useRef<TextInput>(null);
+
+  const typing = useKeyboardOpen();
 
   const digits = phone.replace(/\D/g, '');
 
@@ -101,8 +104,13 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" bounces={false}>
+          {typing ? null : (
+            <View style={styles.logo}>
+              <BrandLogo height={64} />
+            </View>
+          )}
           <View style={styles.form}>
             <TouchableOpacity
               onPress={() => (step === 'code' ? setStep('phone') : navigation.goBack())}
@@ -272,8 +280,9 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.gray900 },
   flex: { flex: 1 },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', padding: spacing.xl },
-  form: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.xl, ...shadow.raised },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', padding: spacing.lg },
+  logo: { marginBottom: spacing.lg },
+  form: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.lg, ...shadow.raised },
   back: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: TOUCH_TARGET, alignSelf: 'flex-start' },
   backText: { fontSize: typography.size.md, color: colors.text, fontWeight: typography.weight.semibold },
   title: { fontSize: typography.size.xl, fontWeight: typography.weight.bold, color: colors.text, marginTop: spacing.sm },
@@ -293,7 +302,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   inputError: { borderColor: colors.danger, backgroundColor: colors.dangerSoft },
-  input: { flex: 1, fontSize: typography.size.lg, color: colors.text, paddingVertical: spacing.sm },
+  input: { flex: 1, fontSize: typography.size.md, color: colors.text, paddingVertical: spacing.sm },
   codeInput: { letterSpacing: 6, fontWeight: typography.weight.bold },
   eye: { padding: spacing.xs },
   errorText: { fontSize: typography.size.sm, color: colors.danger, marginTop: spacing.xs },

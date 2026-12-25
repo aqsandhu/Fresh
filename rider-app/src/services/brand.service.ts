@@ -16,7 +16,8 @@ export async function fetchBrandLogoUrl(): Promise<string | null> {
     const url = response.data?.logoUrl || response.data?.logo_url;
     cachedRemoteUrl = typeof url === 'string' && url.trim() ? url.trim() : null;
   } catch {
-    cachedRemoteUrl = null;
+    // Not remembered: with signal back, the next screen gets the real logo.
+    return null;
   }
   return cachedRemoteUrl;
 }
