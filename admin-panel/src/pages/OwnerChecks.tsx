@@ -52,6 +52,9 @@ function findings(summary: ReconciliationSummary | undefined): { level: 'high' |
         : `Rider ${d.rider} declared ${rs(d.declared)}, ${d.receivedByName || 'the office'} received ${rs(d.received)} — difference ${rs(Math.abs(Number(d.difference) || 0))}${d.note ? ` (“${d.note}”)` : ''}.`,
     });
   }
+  for (const g of summary.goodsNotBack || []) {
+    out.push({ level: 'high', text: `Order ${g.orderNumber} (${rs(g.value)}) was cancelled on the road; the goods are still with rider ${g.rider || '—'} for more than a day. Close it in Orders → "Goods with rider".` });
+  }
   for (const m of summary.riderCash?.mismatches || []) {
     out.push({ level: 'high', text: `Cash received from rider ${m.rider} (${rs(m.received)}) does not match the deliveries it covers (${rs(m.lines)}) — the records were changed outside the app.` });
   }
