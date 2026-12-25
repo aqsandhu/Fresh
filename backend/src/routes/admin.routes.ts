@@ -113,6 +113,7 @@ router.put(
   validate(orderSchemas.assignRider),
   adminController.assignRider
 );
+router.post('/orders/:id/goods-due', validate(orderSchemas.goodsDue), adminController.closeOrderGoodsDue);
 router.post('/orders/:id/return-to-store', adminController.returnOrderToStore);
 router.patch('/orders/:id/assign-ocp', adminController.assignOrderToOcp);
 router.patch('/orders/:id/ocp-phone', adminController.setOcpPhoneVisibility);
@@ -120,6 +121,7 @@ router.delete('/orders/:id', adminController.deleteOrder);
 
 // Riders
 router.get('/riders', adminController.getRiders);
+router.get('/riders/cash-hand-ins', adminController.listWaitingCashHandIns); // before /riders/:id
 router.get('/riders/:id', adminController.getRiderById);
 router.get('/riders/:id/tasks', adminController.getRiderTasks);
 router.get('/riders/:id/feedback', adminController.getRiderFeedback);
@@ -131,6 +133,8 @@ router.patch('/riders/:id/verify', adminController.verifyRider);
 router.get('/riders/:id/stats', adminController.getRiderStats);
 router.get('/riders/:id/cash-settlements', adminController.listRiderCashSettlements);
 router.post('/riders/:id/cash-settlements/receive', adminController.receiveRiderCashSettlement);
+router.get('/riders/:id/cash-hand-ins', adminController.getRiderCash);
+router.post('/riders/:id/cash-hand-ins/:handInId/reject', adminController.rejectCashHandIn);
 router.get('/riders/:id/location', adminController.getRiderLocation);
 router.put('/riders/:id/delivery-charges', adminController.setRiderDeliveryCharges);
 

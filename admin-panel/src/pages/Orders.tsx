@@ -1,5 +1,5 @@
 import { errorView } from '@/lib/caughtError';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Eye,
@@ -21,8 +21,6 @@ import { Layout } from '@/components/layout';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
-import { Modal } from '@/components/ui/Modal';
-import { Badge } from '@/components/ui/Badge';
 import { Table } from '@/components/ui/Table';
 import { orderService } from '@/services/order.service';
 import { riderService } from '@/services/rider.service';
@@ -31,6 +29,7 @@ import { ocpService } from '@/services/ocp.service';
 import { useNotifications } from '@/context/NotificationContext';
 import { useAuthContext } from '@/context/AuthContext';
 import { useBadgeCounts } from '@/hooks/useBadgeCounts';
+import { useOpenOrderRequest } from '@/lib/openOrderRequest';
 import { hasPermission } from '@/lib/permissions';
 import type { Order, OrderStatus } from '@/types';
 import { isRiderAssignable, riderDispatchLabel } from '@/lib/riderLabels';
@@ -39,12 +38,14 @@ import {
   formatDateTime,
   formatOrderStatus,
   formatPhoneNumber,
-  getOrderStatusColor,
   resolveImageUrl,
 } from '@/utils/formatters';
 import { printOrderSlips } from '@/lib/orderSlip';
 import toast from 'react-hot-toast';
-import { NEXT_ORDER_STATUSES } from '@/lib/orderStatus';
+import { moveNeeds, NEXT_ORDER_STATUSES } from '@/lib/orderStatus';
+import { OrderStatusCell } from '@/components/orders/OrderStatusCell';
+import { StatusChangeModal } from '@/components/orders/StatusChangeModal';
+import { GoodsDueModal } from '@/components/orders/GoodsDueModal';
 import { OrderDetailModal } from '@/components/orders/OrderDetailModal';
 import { RiderTrackingModal } from '@/components/orders/RiderTrackingModal';
 
@@ -75,6 +76,7 @@ export const Orders: React.FC = () => {
   const canEditAddresses = hasPermission(user?.permissions, 'addresses.update');
   // The status form also cancels / refunds — any of the three opens it.
   const canChangeStatus = hasPermission(user?.permissions, ['orders.update', 'orders.cancel', 'orders.refund']);
+  const canStatus = { update: canUpdateOrders, cancel: hasPermission(user?.permissions, 'orders.cancel'), assignRider: canAssignRider };
   // ?search=<order no.> lets other screens (rider detail) deep-link an order.
   const [searchQuery, setSearchQuery] = useState(() => {
     try {
@@ -89,12 +91,12 @@ export const Orders: React.FC = () => {
   const isRestaurantMode = mode === 'restaurant';
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
-  const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
-  const [newStatus, setNewStatus] = useState<OrderStatus>('pending');
-  const [statusNote, setStatusNote] = useState('');
+  /** The open status dialog: which orders, and what was picked. */
+  const [statusDialog, setStatusDialog] = useState<{ orders: Order[]; bulk: boolean; status?: OrderStatus; officeCash?: boolean } | null>(null);
+  const [goodsOrder, setGoodsOrder] = useState<Order | null>(null);
+  const [goodsOnly, setGoodsOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
-  const [bulkStatusMode, setBulkStatusMode] = useState(false);
   const { data: badgeCounts } = useBadgeCounts();
   const {
     isSocketConnected,
@@ -102,10 +104,9 @@ export const Orders: React.FC = () => {
     newOrderCount,
     clearNewOrderAlerts: clearNewOrderCount,
   } = useNotifications();
-  const prevOrdersRef = useRef<string[]>([]);
 
   const { data: ordersData, isLoading } = useQuery({
-    queryKey: ['orders', { status: statusFilter, search: searchQuery, page, mode }],
+    queryKey: ['orders', { status: statusFilter, search: searchQuery, page, mode, goodsOnly }],
     queryFn: () =>
       orderService.getOrders({
         status: statusFilter || undefined,
@@ -113,6 +114,7 @@ export const Orders: React.FC = () => {
         page,
         limit: 10,
         restaurant: isRestaurantMode ? true : undefined,
+        goodsDue: goodsOnly ? true : undefined,
       }),
   });
 
@@ -167,44 +169,21 @@ export const Orders: React.FC = () => {
     onError: (e: unknown) => toast.error(errorView(e)?.response?.data?.message || 'Failed to update'),
   });
 
-  // Track order ids for list diff (reserved for future row highlights)
-  useEffect(() => {
-    if (!ordersData?.orders) return;
-    prevOrdersRef.current = ordersData.orders.map((o: Order) => o.id);
-  }, [ordersData]);
-
   useEffect(() => {
     setSelectedOrderIds(new Set());
-  }, [page, statusFilter]);
+  }, [page, statusFilter, goodsOnly]);
 
+  // A plain step from the list in the table: applied at once.
   const updateStatusMutation = useMutation({
-    mutationFn: ({ id, status, note }: { id: string; status: OrderStatus; note?: string }) =>
-      orderService.updateOrderStatus(id, status, note),
+    mutationFn: ({ id, status }: { id: string; status: OrderStatus }) => orderService.updateOrderStatus(id, { status }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['badge-counts'] });
       toast.success('Order status updated successfully');
-      setIsStatusModalOpen(false);
-      setBulkStatusMode(false);
-      setStatusNote('');
     },
-  });
-
-  const bulkUpdateStatusMutation = useMutation({
-    mutationFn: ({ ids, status, note }: { ids: string[]; status: OrderStatus; note?: string }) =>
-      orderService.bulkUpdateOrderStatus(ids, status, note),
-    onSuccess: (data) => {
+    onError: (e: unknown) => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
-      queryClient.invalidateQueries({ queryKey: ['badge-counts'] });
-      toast.success(`${data.updated} order(s) updated successfully`);
-      setIsStatusModalOpen(false);
-      setBulkStatusMode(false);
-      setStatusNote('');
-      setSelectedOrderIds(new Set());
-    },
-    onError: (errCaught: unknown) => {
-      const err = errorView(errCaught);
-      toast.error(err?.message || 'Failed to update orders');
+      toast.error(errorView(e)?.message || 'Failed to update order status');
     },
   });
 
@@ -234,18 +213,6 @@ export const Orders: React.FC = () => {
     },
   });
 
-  const paymentReceivedMutation = useMutation({
-    mutationFn: (orderId: string) => orderService.markPaymentReceived(orderId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['orders'] });
-      queryClient.invalidateQueries({ queryKey: ['badge-counts'] });
-      toast.success('Payment received — order marked as delivered');
-    },
-    onError: () => {
-      toast.error('Failed to mark payment received');
-    },
-  });
-
   // The rider whose live position is open in the tracking popup (null = closed).
   const [tracking, setTracking] = useState<{ riderId: string; riderName: string } | null>(null);
   const openRiderTracking = (riderId: string, riderName: string) => setTracking({ riderId, riderName });
@@ -262,24 +229,22 @@ export const Orders: React.FC = () => {
       toast.error('Failed to load order details');
     }
   };
+  useOpenOrderRequest((id) => handleViewDetails({ id } as Order)); // "Open order" on the new-order bar
 
-  const handleStatusUpdate = (order: Order) => {
-    setBulkStatusMode(false);
-    setSelectedOrder(order);
-    // Start on the natural next step (pending → confirmed …), not on the
-    // status the order already has.
-    setNewStatus(NEXT_ORDER_STATUSES[order.status]?.[0] ?? order.status);
-    setIsStatusModalOpen(true);
+  const handlePickStatus = (order: Order, status: OrderStatus) => {
+    if (status === order.status) return;
+    if (moveNeeds(order, status).direct) updateStatusMutation.mutate({ id: order.id, status });
+    else setStatusDialog({ orders: [order], bulk: false, status });
   };
 
   const handleBulkStatusUpdate = () => {
-    if (selectedOrderIds.size === 0) {
+    const chosen = (ordersData?.orders || []).filter((o: Order) => selectedOrderIds.has(o.id));
+    if (chosen.length === 0) {
       toast.error('Select at least one order');
       return;
     }
-    setBulkStatusMode(true);
-    setNewStatus('confirmed');
-    setIsStatusModalOpen(true);
+    // Start on the next step of the first one.
+    setStatusDialog({ orders: chosen, bulk: true, status: NEXT_ORDER_STATUSES[chosen[0].status]?.[0] });
   };
 
   const handleBulkPrint = async () => {
@@ -293,22 +258,6 @@ export const Orders: React.FC = () => {
       printOrderSlips(orders);
     } catch {
       toast.error('Failed to load orders for printing');
-    }
-  };
-
-  const confirmStatusUpdate = () => {
-    if (bulkStatusMode && selectedOrderIds.size > 0) {
-      bulkUpdateStatusMutation.mutate({
-        ids: [...selectedOrderIds],
-        status: newStatus,
-        note: statusNote,
-      });
-    } else if (selectedOrder) {
-      updateStatusMutation.mutate({
-        id: selectedOrder.id,
-        status: newStatus,
-        note: statusNote,
-      });
     }
   };
 
@@ -428,14 +377,15 @@ export const Orders: React.FC = () => {
     {
       key: 'status',
       title: 'Status',
-      render: (order: Order) => {
-        const color = getOrderStatusColor(order.status);
-        return (
-          <Badge className={`${color.bg} ${color.text}`}>
-            {formatOrderStatus(order.status)}
-          </Badge>
-        );
-      },
+      render: (order: Order) => (
+        <OrderStatusCell
+          order={order}
+          can={canStatus}
+          busy={updateStatusMutation.isPending && updateStatusMutation.variables?.id === order.id}
+          onPick={handlePickStatus}
+          onGoods={setGoodsOrder}
+        />
+      ),
     },
     {
       key: 'rider',
@@ -569,24 +519,19 @@ export const Orders: React.FC = () => {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => handleStatusUpdate(order)}
+              onClick={() => setStatusDialog({ orders: [order], bulk: false })}
               leftIcon={<CheckCircle className="w-4 h-4" />}
             >
               Update
             </Button>
             )}
           </div>
-          {canUpdateOrders && order.status !== 'cancelled' && order.paymentStatus !== 'completed' && (
+          {canUpdateOrders && !['cancelled', 'refunded'].includes(order.status) && order.paymentStatus !== 'completed' && (
             <Button
               variant="ghost"
               size="sm"
               className="text-green-600 hover:text-green-700 hover:bg-green-50"
-              onClick={() => {
-                if (confirm(`Mark payment received for ${order.orderNumber}? This will also set order status to Delivered.`)) {
-                  paymentReceivedMutation.mutate(order.id);
-                }
-              }}
-              isLoading={paymentReceivedMutation.isPending}
+              onClick={() => setStatusDialog({ orders: [order], bulk: false, status: 'delivered', officeCash: true })}
               leftIcon={<CreditCard className="w-4 h-4" />}
             >
               Payment Received
@@ -698,6 +643,18 @@ export const Orders: React.FC = () => {
         </div>
       </Card>
 
+      {(goodsOnly || (badgeCounts?.goodsDue || 0) > 0) && (
+        <button
+          type="button"
+          onClick={() => { setGoodsOnly((on) => !on); setPage(1); }}
+          className="mb-4 w-full rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-left text-sm font-medium text-red-800 hover:bg-red-100"
+        >
+          {goodsOnly
+            ? 'Showing only cancelled orders whose goods are still with a rider. Show all orders'
+            : `${badgeCounts?.goodsDue} cancelled order(s): goods still with the rider. Show them · سامان ابھی رائیڈر کے پاس ہے`}
+        </button>
+      )}
+
       {selectedOrderIds.size > 0 && (
         <Card className="mb-4 bg-primary-50 border-primary-200">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -777,66 +734,19 @@ export const Orders: React.FC = () => {
         />
       )}
 
-      {/* Status Update Modal */}
-      <Modal
-        isOpen={isStatusModalOpen}
-        onClose={() => {
-          setIsStatusModalOpen(false);
-          setBulkStatusMode(false);
-        }}
-        title={bulkStatusMode ? `Update ${selectedOrderIds.size} Orders` : 'Update Order Status'}
-        footer={
-          <div className="flex justify-end space-x-3">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setIsStatusModalOpen(false);
-                setBulkStatusMode(false);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={confirmStatusUpdate}
-              isLoading={updateStatusMutation.isPending || bulkUpdateStatusMutation.isPending}
-            >
-              Update Status
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-4">
-          <Select
-            label="New Status"
-            value={newStatus}
-            onChange={(e) => setNewStatus(e.target.value as OrderStatus)}
-            options={(bulkStatusMode || !selectedOrder
-              ? ORDER_STATUSES
-              : NEXT_ORDER_STATUSES[selectedOrder.status]?.length
-                ? NEXT_ORDER_STATUSES[selectedOrder.status]
-                : [selectedOrder.status]
-            ).map((s) => ({ value: s, label: formatOrderStatus(s) }))}
-            helperText={
-              !bulkStatusMode && selectedOrder && !NEXT_ORDER_STATUSES[selectedOrder.status]?.length
-                ? `This order is ${formatOrderStatus(selectedOrder.status).toLowerCase()} — its status can no longer be changed.`
-                : undefined
-            }
-            disabled={!bulkStatusMode && !!selectedOrder && !NEXT_ORDER_STATUSES[selectedOrder.status]?.length}
-          />
-          <div>
-            <label htmlFor="orders-f1" className="block text-sm font-medium text-gray-700 mb-1">
-              Note (Optional)
-            </label>
-            <textarea id="orders-f1"
-              value={statusNote}
-              onChange={(e) => setStatusNote(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-              rows={3}
-              placeholder="Add a note about this status change..."
-            />
-          </div>
-        </div>
-      </Modal>
+      {statusDialog && (
+        <StatusChangeModal
+          orders={statusDialog.orders}
+          bulk={statusDialog.bulk}
+          initialStatus={statusDialog.status}
+          officeCash={statusDialog.officeCash}
+          riders={assignableRiders}
+          can={canStatus}
+          onClose={() => setStatusDialog(null)}
+          onDone={() => setSelectedOrderIds(new Set())}
+        />
+      )}
+      {goodsOrder && <GoodsDueModal order={goodsOrder} onClose={() => setGoodsOrder(null)} />}
 
       {tracking && (
         <RiderTrackingModal

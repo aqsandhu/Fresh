@@ -1,11 +1,12 @@
 import React, { useMemo } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Task, taskReference, GeoPoint } from '../types';
 import { colors, spacing, typography, radius } from '../theme';
 import { formatCurrency, formatSlotRange, formatDate, haversineMeters, formatDistance, formatDateTime, formatTime } from '../utils/helpers';
 import { useT, tEnum } from '../i18n';
 import { Card, Badge } from './ui';
+import { UnsentChip } from './UnsentBanner';
 import { taskStatusTone, taskStatusIcon, taskTypeIcon, taskTypeColor, isAttaTask } from '../utils/taskMeta';
 
 interface TaskCardProps {
@@ -19,6 +20,7 @@ interface TaskCardProps {
 
 const TaskCard: React.FC<TaskCardProps> = ({ task, onPress, riderPoint, compact = false, testID }) => {
   const { t, language } = useT();
+  const { width, fontScale } = useWindowDimensions();
   const accent = taskTypeColor[task.type];
   const atta = isAttaTask(task);
 
@@ -39,17 +41,20 @@ const TaskCard: React.FC<TaskCardProps> = ({ task, onPress, riderPoint, compact 
     <Card onPress={onPress ? () => onPress(task) : undefined} accent={accent} style={styles.card} testID={testID}>
       {/* Header: type + reference | status */}
       <View style={styles.header}>
-        <View style={[styles.typeIcon, { backgroundColor: `${accent}22` }]}>
-          <MaterialCommunityIcons name={taskTypeIcon[task.type]} size={22} color={accent} />
-        </View>
-        <View style={styles.headerText}>
-          <Text style={styles.reference} numberOfLines={1}>
-            {reference}
-          </Text>
-          <Text style={styles.typeLabel} numberOfLines={1}>
-            {task.isRestaurant && task.restaurantName ? `${t('tasks.restaurant')} · ${task.restaurantName}` : tEnum(language, 'taskType', task.type)}
-            {task.isUrgent ? <Text style={styles.urgent}>  •  {t('tasks.urgent')}</Text> : null}
-          </Text>
+        {/* Room for the whole order number; if the status no longer fits beside it, it goes below. */}
+        <View style={[styles.headerMain, { minWidth: Math.min(225 * fontScale, width - 72) }]}>
+          <View style={[styles.typeIcon, { backgroundColor: `${accent}22` }]}>
+            <MaterialCommunityIcons name={taskTypeIcon[task.type]} size={22} color={accent} />
+          </View>
+          <View style={styles.headerText}>
+            <Text style={styles.reference} numberOfLines={2}>
+              {reference}
+            </Text>
+            <Text style={styles.typeLabel} numberOfLines={3}>
+              {task.isUrgent ? <Text style={styles.urgent}>{t('tasks.urgent')}  •  </Text> : null}
+              {task.isRestaurant && task.restaurantName ? `${t('tasks.restaurant')} · ${task.restaurantName}` : tEnum(language, 'taskType', task.type)}
+            </Text>
+          </View>
         </View>
         <Badge label={tEnum(language, 'taskStatus', task.status)} tone={taskStatusTone[task.status]} icon={taskStatusIcon[task.status]} />
       </View>
@@ -58,21 +63,19 @@ const TaskCard: React.FC<TaskCardProps> = ({ task, onPress, riderPoint, compact 
       <View style={styles.addressRow}>
         <MaterialCommunityIcons name="map-marker" size={20} color={colors.danger} style={styles.addressIcon} />
         <View style={styles.addressBody}>
-          <Text style={styles.address} numberOfLines={compact ? 1 : 2}>
+          <Text style={styles.address} numberOfLines={compact ? 2 : 4}>
             {task.address || '—'}
           </Text>
-          {!compact && (task.houseNumber || task.landmark) ? (
-            <Text style={styles.addressMeta} numberOfLines={1}>
-              {[task.houseNumber ? `${t('tasks.house')} ${task.houseNumber}` : null, task.landmark ? `${t('tasks.near')} ${task.landmark}` : null]
-                .filter(Boolean)
-                .join('  ·  ')}
+          {!compact && task.landmark ? (
+            <Text style={styles.addressMeta} numberOfLines={3}>
+              {t('tasks.near')} {task.landmark}
             </Text>
           ) : null}
         </View>
         {task.houseNumber ? (
           <View style={styles.housePill}>
             <Text style={styles.housePillLabel}>{t('tasks.house')}</Text>
-            <Text style={styles.housePillValue} numberOfLines={1} adjustsFontSizeToFit>
+            <Text style={styles.housePillValue} numberOfLines={3}>
               {task.houseNumber}
             </Text>
           </View>
@@ -81,10 +84,11 @@ const TaskCard: React.FC<TaskCardProps> = ({ task, onPress, riderPoint, compact 
 
       {/* Footer chips */}
       <View style={styles.footer}>
+        <UnsentChip taskId={task.id} />
         {schedule ? (
           <View style={styles.chip}>
             <MaterialCommunityIcons name={task.isUrgent ? 'lightning-bolt' : 'clock-outline'} size={14} color={task.isUrgent ? colors.danger : colors.gray500} />
-            <Text style={[styles.chipText, task.isUrgent && { color: colors.danger, fontWeight: typography.weight.bold }]} numberOfLines={1}>
+            <Text style={[styles.chipText, task.isUrgent && { color: colors.danger, fontWeight: typography.weight.bold }]}>
               {schedule}
             </Text>
           </View>
@@ -104,7 +108,7 @@ const TaskCard: React.FC<TaskCardProps> = ({ task, onPress, riderPoint, compact 
         {task.ocpName && task.status !== 'completed' ? (
           <View style={styles.chip}>
             <MaterialCommunityIcons name="storefront-outline" size={14} color={colors.info} />
-            <Text style={[styles.chipText, { color: colors.info }]} numberOfLines={1}>{task.ocpName}</Text>
+            <Text style={[styles.chipText, { color: colors.info }]}>{task.ocpName}</Text>
           </View>
         ) : null}
         {task.arrivedAt && (task.status === 'assigned' || task.status === 'in_progress') ? (
@@ -119,7 +123,6 @@ const TaskCard: React.FC<TaskCardProps> = ({ task, onPress, riderPoint, compact 
             <Text style={styles.chipText}>{formatDateTime(task.completedAt)}</Text>
           </View>
         ) : null}
-        <View style={styles.spacer} />
         {task.codAmount !== null && task.codAmount > 0 ? (
           <View style={[styles.cod, task.status === 'completed' && styles.codDone]}>
             <MaterialCommunityIcons name="cash" size={16} color={task.status === 'completed' ? colors.gray600 : colors.warningSoft} />
@@ -145,7 +148,8 @@ const TaskCard: React.FC<TaskCardProps> = ({ task, onPress, riderPoint, compact 
 
 const styles = StyleSheet.create({
   card: { marginHorizontal: spacing.lg, marginBottom: spacing.md },
-  header: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.md },
+  header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
+  headerMain: { flexGrow: 1, flexShrink: 1, flexDirection: 'row', alignItems: 'center' },
   typeIcon: {
     width: 40,
     height: 40,
@@ -154,7 +158,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: spacing.md,
   },
-  headerText: { flex: 1, marginRight: spacing.sm },
+  headerText: { flex: 1 },
   reference: { fontSize: typography.size.lg, fontWeight: typography.weight.bold, color: colors.text },
   typeLabel: { fontSize: typography.size.sm, color: colors.textMuted, marginTop: 1 },
   urgent: { color: colors.danger, fontWeight: typography.weight.bold },
@@ -166,15 +170,15 @@ const styles = StyleSheet.create({
   housePill: {
     marginLeft: spacing.sm,
     minWidth: 56,
-    maxWidth: 96,
+    maxWidth: '40%',
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
     borderRadius: radius.md,
     backgroundColor: colors.gray900,
     alignItems: 'center',
   },
-  housePillLabel: { fontSize: 9, color: colors.gray400, textTransform: 'uppercase', letterSpacing: 0.6 },
-  housePillValue: { fontSize: typography.size.lg, fontWeight: typography.weight.heavy, color: colors.white },
+  housePillLabel: { fontSize: typography.size.xs, color: colors.gray300 },
+  housePillValue: { textAlign: 'center', fontSize: typography.size.lg, fontWeight: typography.weight.heavy, color: colors.white },
   footer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -185,10 +189,11 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
   },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '70%' },
-  chipText: { fontSize: typography.size.sm, color: colors.textSecondary },
-  spacer: { flex: 1 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%' },
+  chipText: { flexShrink: 1, fontSize: typography.size.sm, color: colors.textSecondary },
   cod: {
+    marginLeft: 'auto',
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -199,7 +204,7 @@ const styles = StyleSheet.create({
   },
   codDone: { backgroundColor: colors.gray100 },
   codWarn: { backgroundColor: colors.danger },
-  codText: { fontSize: typography.size.sm, fontWeight: typography.weight.bold, color: colors.white },
+  codText: { flexShrink: 1, fontSize: typography.size.md, fontWeight: typography.weight.bold, color: colors.white },
   codTextDone: { color: colors.gray700 },
 });
 

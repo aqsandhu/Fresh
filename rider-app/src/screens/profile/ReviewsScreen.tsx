@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useT } from '../../i18n';
 import { taskService } from '../../services/task.service';
 import { getApiErrorMessage } from '../../services/api';
@@ -14,6 +15,7 @@ import type { RiderReviews, RiderReview } from '../../types';
 const ReviewsScreen: React.FC = () => {
   const { t } = useT();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const [data, setData] = useState<RiderReviews | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -60,7 +62,7 @@ const ReviewsScreen: React.FC = () => {
         data={data?.reviews || []}
         keyExtractor={(r) => r.id}
         renderItem={renderItem}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + spacing.xxl }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
         ListHeaderComponent={
           data && data.ratingCount > 0 ? (

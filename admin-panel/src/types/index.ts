@@ -178,6 +178,24 @@ export interface Order {
   addressLongitude?: number;
   addressDoorPictureUrl?: string;
   items?: OrderItem[];
+  /** Cancelled on the road; the rider has not brought the goods back yet. */
+  goodsDue?: boolean;
+  goodsDueRiderName?: string | null;
+  /** Every status change (detail view). */
+  statusHistory?: OrderStatusChange[];
+}
+
+export interface OrderStatusChange {
+  id: string | number;
+  fromStatus: string | null;
+  toStatus: string;
+  actorRole: string | null;
+  actorName: string | null;
+  approvedByName: string | null;
+  reason: string | null;
+  cashWith: string | null;
+  goodsReturned: boolean | null;
+  createdAt: string;
 }
 
 export interface OrderItem {
@@ -220,6 +238,8 @@ export interface Rider {
   longitude?: number | null;
   locationAccuracy?: number | null;
   locationUpdatedAt?: string | null;
+  /** The rider asked for a new password from the sign-in screen (cleared when it is changed). */
+  passwordResetRequestedAt?: string | null;
   /** GPS reached the server in the last few minutes and the rider is on duty. */
   isOnline?: boolean;
   /** assigned + in_progress tasks right now. */
@@ -260,17 +280,6 @@ export interface RiderTaskRow {
   attaRequestId?: string | null;
   attaRequestNumber?: string | null;
   attaStatus?: string | null;
-}
-
-export interface RiderCashSettlement {
-  id: string;
-  amount: number;
-  status: 'received' | 'void' | string;
-  note?: string | null;
-  receivedAt: string;
-  receivedByName?: string | null;
-  orderCount: number;
-  attaCount?: number;
 }
 
 export interface RiderFeedback {
@@ -527,6 +536,8 @@ export interface RiderStats {
     paymentPending: number;
     pendingOrders?: number;
     pendingAtta?: number;
+    /** Delivery time of the oldest cash he still holds. */
+    oldestPendingAt?: string | null;
   };
   /** Dedicated pay for urgent (no-slot) orders; null = not set. */
   urgentDeliveryCharge?: number | null;

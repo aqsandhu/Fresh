@@ -35,7 +35,9 @@ test('the office fulfils the order and the rider delivers it', async ({ page }) 
 
   await page.getByRole('link', { name: /^Orders/ }).click();
   let row = await findOrderRow(page, orderNumber);
-  await expect(row.getByText('Pending')).toBeVisible();
+  // The status is a list in the row: its chosen entry is the order's status.
+  const statusList = (r: typeof row) => r.getByLabel(/^Change the status of order/);
+  await expect(statusList(row)).toHaveValue('pending');
 
   // Each "Update" offers the next step first.
   for (const next of ['Confirmed', 'Preparing', 'Ready For Pickup']) {
@@ -46,7 +48,7 @@ test('the office fulfils the order and the rider delivers it', async ({ page }) 
     await dialog.getByRole('button', { name: 'Update Status' }).click();
     await expect(dialog).toBeHidden();
     row = await findOrderRow(page, orderNumber);
-    await expect(row.getByText(next, { exact: true })).toBeVisible();
+    await expect(statusList(row)).toHaveValue(next.toLowerCase().replace(/ /g, '_'));
   }
 
   // Assign the seeded rider from the row.
@@ -68,5 +70,5 @@ test('the office fulfils the order and the rider delivers it', async ({ page }) 
   // The office sees it delivered.
   await page.reload();
   row = await findOrderRow(page, orderNumber);
-  await expect(row.getByText('Delivered', { exact: true })).toBeVisible();
+  await expect(statusList(row)).toHaveValue('delivered');
 });

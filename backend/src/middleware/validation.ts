@@ -7,6 +7,7 @@ import Joi, { ObjectSchema, ValidationError as JoiValidationError } from 'joi';
 import { ENABLED_PAYMENT_METHODS } from '../config/payments';
 import { ValidationError } from './errorHandler';
 import { isCodeEntryMode } from '../config/otpProvider';
+import { goodsDueSchema, riderSyncIssueSchema, statusChangeFields } from './orderStatusSchemas';
 import { isRealIsoDate } from '../utils/isoDate';
 
 /** A delivery date: YYYY-MM-DD that is a real calendar day ('2026-02-30' was a 500 — N2). */
@@ -593,9 +594,11 @@ export const orderSchemas = {
       'pending', 'confirmed', 'preparing', 'ready_for_pickup',
       'out_for_delivery', 'delivered', 'cancelled'
     ).required(),
-    rider_id: commonSchemas.uuid.optional(),
-    reason: Joi.string().allow('').max(500),
+    ...statusChangeFields,
+    goods_returned: Joi.boolean().strict().allow(null),
   }),
+
+  goodsDue: goodsDueSchema,
   
   assignRider: Joi.object({
     rider_id: commonSchemas.uuid.required(),
@@ -639,6 +642,8 @@ export const riderSchemas = {
   callRequest: Joi.object({
     order_id: commonSchemas.uuid.required(),
   }),
+
+  syncIssue: riderSyncIssueSchema,
 };
 
 // Shareholder portal validation schemas
@@ -802,7 +807,7 @@ export const adminSchemas = {
       'pending', 'confirmed', 'preparing', 'ready_for_pickup',
       'out_for_delivery', 'delivered', 'cancelled'
     ).required(),
-    reason: Joi.string().max(500).allow('', null),
+    ...statusChangeFields,
   }),
   
   updateOrderStatus: orderSchemas.updateStatus,

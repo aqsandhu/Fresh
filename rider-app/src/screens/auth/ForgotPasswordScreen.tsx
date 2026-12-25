@@ -5,7 +5,6 @@ import {
   StyleSheet,
   TextInput,
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   TouchableOpacity,
 } from 'react-native';
@@ -13,6 +12,8 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useT } from '../../i18n';
+import { useKeyboardOpen } from '../../hooks/useKeyboardOpen';
+import { BrandLogo } from '../../components/BrandLogo';
 import Button from '../../components/Button';
 import { Banner } from '../../components/ui';
 import { colors, radius, spacing, typography, shadow, TOUCH_TARGET } from '../../theme';
@@ -29,12 +30,17 @@ const MIN_PASSWORD = 8;
  * Forgotten password, two steps on one screen:
  *   1. phone number → a 6-digit code is sent on WhatsApp (SMS as a fallback)
  *   2. the code + a new password → back to sign-in
+ * While the server cannot send codes (byCode: false) — or when no code arrives —
+ * the rider asks the office instead: a mark on him in the admin panel, and a
+ * person there sets a new password and calls his saved number.
  * The server never says whether a number belongs to a rider, so step 2 opens
  * for any valid number; only the right code changes a password.
  */
 const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t } = useT();
   const [step, setStep] = useState<'phone' | 'code'>('phone');
+  const [office, setOffice] = useState(route.params?.byCode === false);
+  const [asked, setAsked] = useState(false);
   const [phone, setPhone] = useState(route.params?.phone || '');
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -46,6 +52,8 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
   const [resendIn, setResendIn] = useState(0);
   const codeRef = useRef<TextInput>(null);
 
+  const typing = useKeyboardOpen();
+
   const digits = phone.replace(/\D/g, '');
 
   // Resend countdown.
@@ -55,17 +63,28 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
     return () => clearTimeout(timer);
   }, [resendIn]);
 
-  const sendCode = async (channel?: CodeChannel) => {
+  const phoneOk = (): boolean => {
     setError('');
-    if (!digits) {
-      setFieldError({ phone: t('auth.phoneRequired') });
-      return;
+    const problem = !digits ? t('auth.phoneRequired') : !isValidPhoneNumber(phone) ? t('auth.phoneInvalid') : '';
+    setFieldError(problem ? { phone: problem } : {});
+    return !problem;
+  };
+
+  const askOffice = async () => {
+    if (!phoneOk()) return;
+    setBusy(true);
+    try {
+      await passwordResetService.askOffice(digits);
+      setAsked(true);
+    } catch (e) {
+      setError(getApiErrorMessage(e, t('forgot.officeFailed')));
+    } finally {
+      setBusy(false);
     }
-    if (!isValidPhoneNumber(phone)) {
-      setFieldError({ phone: t('auth.phoneInvalid') });
-      return;
-    }
-    setFieldError({});
+  };
+
+  const sendCode = async (channel?: CodeChannel) => {
+    if (!phoneOk()) return;
     setBusy(true);
     try {
       const { resendInSec } = await passwordResetService.requestCode(digits, channel);
@@ -101,8 +120,13 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" bounces={false}>
+          {typing ? null : (
+            <View style={styles.logo}>
+              <BrandLogo height={64} />
+            </View>
+          )}
           <View style={styles.form}>
             <TouchableOpacity
               onPress={() => (step === 'code' ? setStep('phone') : navigation.goBack())}
@@ -117,12 +141,27 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
 
             <Text style={styles.title}>{t('forgot.title')}</Text>
             <Text style={styles.instruction}>
-              {step === 'phone' ? t('forgot.phoneStep') : t('forgot.codeStep', { phone })}
+              {office
+                ? asked
+                  ? t('forgot.officeDone', { phone })
+                  : t('forgot.officeStep')
+                : step === 'phone'
+                  ? t('forgot.phoneStep')
+                  : t('forgot.codeStep', { phone })}
             </Text>
 
             {error ? <Banner tone="danger" icon="alert-circle-outline" message={error} style={styles.banner} /> : null}
 
-            {step === 'phone' ? (
+            {office && asked ? (
+              <Button
+                title={t('auth.login')}
+                onPress={() => navigation.navigate('Login')}
+                size="large"
+                fullWidth
+                icon="login"
+                testID="forgot-office-done"
+              />
+            ) : step === 'phone' ? (
               <>
                 <View style={styles.field}>
                   <Text style={styles.label}>{t('auth.phone')}</Text>
@@ -139,7 +178,7 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
                       onChangeText={(v) => { setPhone(v); setFieldError({}); }}
                       maxLength={14}
                       returnKeyType="send"
-                      onSubmitEditing={() => sendCode()}
+                      onSubmitEditing={() => (office ? askOffice() : sendCode())}
                       editable={!busy}
                       accessibilityLabel={t('auth.phone')}
                       testID="forgot-phone"
@@ -148,12 +187,12 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
                   {fieldError.phone ? <Text style={styles.errorText}>{fieldError.phone}</Text> : null}
                 </View>
                 <Button
-                  title={busy ? t('forgot.sending') : t('forgot.sendCode')}
-                  onPress={() => sendCode()}
+                  title={busy ? t('forgot.sending') : office ? t('forgot.officeSend') : t('forgot.sendCode')}
+                  onPress={() => (office ? askOffice() : sendCode())}
                   size="large"
                   fullWidth
                   loading={busy}
-                  icon="whatsapp"
+                  icon={office ? 'phone-in-talk-outline' : 'whatsapp'}
                   testID="forgot-send"
                 />
               </>
@@ -261,7 +300,17 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
               </>
             )}
 
-            <Text style={styles.help}>{t('forgot.help')}</Text>
+            {office ? null : (
+              <TouchableOpacity
+                onPress={() => { setOffice(true); setStep('phone'); setError(''); }}
+                disabled={busy}
+                style={styles.officeLink}
+                accessibilityRole="button"
+                testID="forgot-ask-office"
+              >
+                <Text style={styles.resendText}>{t('forgot.help')}</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -272,8 +321,9 @@ const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.gray900 },
   flex: { flex: 1 },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', padding: spacing.xl },
-  form: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.xl, ...shadow.raised },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', padding: spacing.lg },
+  logo: { marginBottom: spacing.lg },
+  form: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.lg, ...shadow.raised },
   back: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: TOUCH_TARGET, alignSelf: 'flex-start' },
   backText: { fontSize: typography.size.md, color: colors.text, fontWeight: typography.weight.semibold },
   title: { fontSize: typography.size.xl, fontWeight: typography.weight.bold, color: colors.text, marginTop: spacing.sm },
@@ -293,7 +343,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   inputError: { borderColor: colors.danger, backgroundColor: colors.dangerSoft },
-  input: { flex: 1, fontSize: typography.size.lg, color: colors.text, paddingVertical: spacing.sm },
+  input: { flex: 1, fontSize: typography.size.md, color: colors.text, paddingVertical: spacing.sm },
   codeInput: { letterSpacing: 6, fontWeight: typography.weight.bold },
   eye: { padding: spacing.xs },
   errorText: { fontSize: typography.size.sm, color: colors.danger, marginTop: spacing.xs },
@@ -301,7 +351,7 @@ const styles = StyleSheet.create({
   resendRow: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: spacing.lg, marginTop: spacing.md },
   resendBtn: { minHeight: TOUCH_TARGET, justifyContent: 'center', paddingHorizontal: spacing.sm },
   resendText: { fontSize: typography.size.sm, color: colors.primary, fontWeight: typography.weight.semibold },
-  help: { fontSize: typography.size.sm, color: colors.textMuted, textAlign: 'center', marginTop: spacing.lg },
+  officeLink: { minHeight: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center', marginTop: spacing.md },
 });
 
 export default ForgotPasswordScreen;

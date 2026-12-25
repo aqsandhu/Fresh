@@ -185,15 +185,33 @@ export interface RiderReviews {
   reviews: RiderReview[];
 }
 
-export interface CashSettlement {
+export type HandOverStatus = 'waiting' | 'received' | 'received_with_difference' | 'rejected' | 'cancelled';
+
+/** One cash hand-over: what the rider said, what the office received. */
+export interface CashHandOver {
   id: string;
-  amount: number;
-  status: string;
-  note?: string | null;
-  receivedAt: string;
-  receivedByName?: string | null;
-  orderCount: number;
-  attaCount: number;
+  /** null = the office received cash without a hand-in from the app. */
+  handInId: string | null;
+  status: HandOverStatus;
+  at: string;
+  decidedAt: string | null;
+  declared: number | null;
+  received: number | null;
+  /** received − declared; null when there is nothing to compare. */
+  difference: number | null;
+  stillOwed: number | null;
+  receivedByName: string | null;
+  riderNote: string | null;
+  officeNote: string | null;
+}
+
+export interface RiderCash {
+  /** false: the office system cannot take hand-ins from the app yet. */
+  supported: boolean;
+  owed: number;
+  oldestAt: string | null;
+  waiting: CashHandOver | null;
+  history: CashHandOver[];
 }
 
 export interface AppSettings {
@@ -206,6 +224,19 @@ export interface AppSettings {
 export interface LocationFix extends GeoPoint {
   accuracy?: number;
   timestamp?: number;
+}
+
+/** What live tracking needs: location switched on, allowed all the time, precise. */
+export type LocationNeed = 'gps' | 'always' | 'precise';
+
+/** Why duty ended by itself — the office sees it (backend: controllers/rider/location.ts). */
+export type OffDutyReason = 'location_off' | 'location_not_always' | 'location_not_precise';
+
+export interface LocationReadiness extends Record<LocationNeed, boolean> {
+  /** Any location permission at all (at least "while using the app"). */
+  allowed: boolean;
+  missing: LocationNeed[];
+  ready: boolean;
 }
 
 export interface DailyStats {
@@ -253,12 +284,47 @@ export interface RiderStatsData {
 
 export type QueuedActionType = 'task_action' | 'update_status';
 
+/** What the rider did. 'proof' is the photo that follows a confirmed delivery. */
+export type TaskActionName = 'pickup' | 'deliver' | 'fail' | 'proof';
+
+export interface TaskActionPayload {
+  action: TaskActionName;
+  taskId: string;
+  notes?: string;
+  /** 'fail': what went wrong. */
+  reason?: string;
+  /** 'deliver' / 'proof': the photo file on this phone. */
+  proofUri?: string;
+  /** Shown to the rider and the office: order / request number. */
+  reference?: string;
+  /** 'deliver': the cash he collected. */
+  cashAmount?: number | null;
+  /** The task as he last saw it, so it still shows after an offline restart. */
+  task?: Task;
+}
+
 export interface QueuedAction {
   id: string;
   type: QueuedActionType;
-  payload: Record<string, unknown>;
+  payload: Record<string, unknown> & Partial<TaskActionPayload>;
   timestamp: number;
+  /** Failed sends so far (for the waiting time only — never a reason to drop). */
   retryCount: number;
+  /** Whose entry this is; null = saved by an old app version, owner unknown. */
+  riderId: string | null;
+  /** Sending order. */
+  seq: number;
+  /** 'attention': the server refused it; a person must look at it. */
+  state: 'queued' | 'attention';
+  nextAttemptAt: number;
+  lastError?: string;
+  refusal?: { status: number | null; message: string; at: number };
+  /** How often it was refused (a new reason after "Try again" is reported again). */
+  refusals?: number;
+  /** The refusal reason the office already has. */
+  reportedReason?: string;
+  /** The rider removed it from his screen, but the office has not been told yet. */
+  dismissed?: boolean;
 }
 
 export interface LoginResponse {
@@ -289,7 +355,7 @@ export const PROBLEM_REASONS: readonly ProblemReason[] = [
 export type AuthStackParamList = {
   /** `notice`: a one-off message shown above the form (e.g. "Password changed"). */
   Login: { notice?: string } | undefined;
-  ForgotPassword: { phone?: string } | undefined;
+  ForgotPassword: { phone?: string; byCode?: boolean } | undefined;
 };
 
 export type MainTabParamList = {
@@ -306,4 +372,5 @@ export type RootStackParamList = {
   Settings: undefined;
   Help: undefined;
   Reviews: undefined;
+  LocationSetup: undefined;
 };

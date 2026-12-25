@@ -82,7 +82,7 @@ suite('real database — a sold-out item is on sale again once new stock is in',
   /** Order and deliver everything there is — the way an item really sells out. */
   const sellOut = async (id: string) => {
     const orderId = await order(id, await onHand(id));
-    expect((await api('PUT', `/admin/orders/${orderId}/payment-received`, owner, { password: 'Admin12345', otp: OTP }, H)).status).toBe(200);
+    expect((await api('PUT', `/admin/orders/${orderId}/payment-received`, owner, { reason_code: 'picked_up_at_shop' }, H)).status).toBe(200);
     expect(await onHand(id)).toBe(0);
     expect(await flag(id)).toBe('out_of_stock');
     expect((await addToCart(id)).status).toBe(400);

@@ -49,6 +49,13 @@ function cloneFormData(source: FormData): FormData {
   return clone;
 }
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** Background check: a failure shows no pop-up (the caller says it its own way). */
+    quiet?: boolean;
+  }
+}
+
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   _retried?: boolean;
   _formDataBackup?: FormData;
@@ -176,7 +183,7 @@ apiClient.interceptors.response.use(
       } catch (refreshError) {
         // Server down / restarting (G13): keep the session, say what happened.
         if (isServerUnreachable(refreshError)) {
-          toast.error(new ServerUnreachableError().message, { id: 'server-unreachable' });
+          if (!original.quiet) toast.error(new ServerUnreachableError().message, { id: 'server-unreachable' });
           return Promise.reject(refreshError);
         }
         throw refreshError;
@@ -203,6 +210,8 @@ apiClient.interceptors.response.use(
       if (shouldForceLoginRedirect()) {
         redirectToLogin();
       }
+    } else if (original?.quiet) {
+      /* no pop-up */
     } else if (error.response?.status === 403) {
       // The server says WHY ("Only the super admin can add a city") — show it.
       toast.error(serverMessage || 'You do not have permission to perform this action');

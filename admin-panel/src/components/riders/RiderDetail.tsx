@@ -1,10 +1,10 @@
 import { errorView } from '@/lib/caughtError';
 import React, { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, BarChart3, Wallet, Clock, Save, DollarSign, ListChecks, History, Banknote, MessageSquareWarning,
-  Star, Phone, Navigation2, Image as ImageIcon, Loader2,
+  KeyRound, Star, Phone, Navigation2, Image as ImageIcon, Loader2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { isQueued } from '@/lib/approvalQueue';
@@ -15,6 +15,8 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { CashHandOvers, ReceiveCashModal } from '@/components/riders/RiderCash';
+import { RiderPasswordModal } from '@/components/riders/RiderPasswordModal';
 import { riderService } from '@/services/rider.service';
 import { settingsService } from '@/services/settings.service';
 import { financeService } from '@/services/finance.service';
@@ -45,6 +47,7 @@ interface Props {
 export const RiderDetail: React.FC<Props> = ({ rider, onBack, onTrack }) => {
   const [tab, setTab] = useState<Tab>('overview');
   const [receiveOpen, setReceiveOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const { user } = useAuthContext();
   const canReceiveCash = hasPermission(user?.permissions, 'finance.rider_cash.receive');
@@ -73,6 +76,9 @@ export const RiderDetail: React.FC<Props> = ({ rider, onBack, onTrack }) => {
         <Button variant="outline" onClick={onBack} leftIcon={<ArrowLeft className="w-4 h-4" />}>Back to riders</Button>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => onTrack(rider)} leftIcon={<Navigation2 className="w-4 h-4" />}>Live location</Button>
+          {canManage && (
+            <Button variant="outline" onClick={() => setPasswordOpen(true)} leftIcon={<KeyRound className="w-4 h-4" />}>Change password</Button>
+          )}
           {canPay && (
             <Button variant="outline" onClick={() => setPayOpen(true)} leftIcon={<DollarSign className="w-4 h-4" />}>Pay rider</Button>
           )}
@@ -161,6 +167,7 @@ export const RiderDetail: React.FC<Props> = ({ rider, onBack, onTrack }) => {
                 <div className={`rounded-lg p-4 ${(pay?.paymentPending || 0) > 0 ? 'bg-red-50' : 'bg-gray-50'}`}>
                   <p className={`text-sm ${(pay?.paymentPending || 0) > 0 ? 'text-red-700' : 'text-gray-600'}`}>To hand over now</p>
                   <p className={`text-2xl font-bold ${(pay?.paymentPending || 0) > 0 ? 'text-red-900' : 'text-gray-800'}`}>{formatCurrency(pay?.paymentPending || 0)}</p>
+                  {pay?.oldestPendingAt && <p className="text-xs text-red-700 mt-1">oldest delivery {timeAgo(pay.oldestPendingAt)}</p>}
                 </div>
                 <div className="bg-emerald-50 rounded-lg p-4">
                   <p className="text-sm text-emerald-700">Handed over so far</p>
@@ -190,14 +197,13 @@ export const RiderDetail: React.FC<Props> = ({ rider, onBack, onTrack }) => {
 
       {tab === 'active' && <TaskList riderId={rider.id} scope="active" />}
       {tab === 'history' && <TaskList riderId={rider.id} scope="history" />}
-      {tab === 'cash' && <CashHistory riderId={rider.id} />}
+      {tab === 'cash' && <CashHandOvers riderId={rider.id} />}
       {tab === 'feedback' && <Feedback riderId={rider.id} />}
 
+      {passwordOpen && <RiderPasswordModal rider={rider} onClose={() => setPasswordOpen(false)} />}
       {receiveOpen && (
-        <ReceiveRiderCashModal
+        <ReceiveCashModal
           rider={rider}
-          pending={pay?.paymentPending || 0}
-          lines={(pay?.pendingOrders || 0) + (pay?.pendingAtta || 0)}
           onClose={() => setReceiveOpen(false)}
           onDone={async () => {
             setReceiveOpen(false);
@@ -385,37 +391,6 @@ export const TaskRowCard: React.FC<{ task: RiderTaskRow; showRider?: boolean }> 
   );
 };
 
-// ── Cash hand-overs ─────────────────────────────────────────────────────────
-const CashHistory: React.FC<{ riderId: string }> = ({ riderId }) => {
-  const { data, isLoading } = useQuery({ queryKey: ['rider-settlements', riderId], queryFn: () => riderService.getCashSettlements(riderId) });
-  if (isLoading) return <div className="flex justify-center py-12"><Loader2 className="w-7 h-7 animate-spin text-primary-600" /></div>;
-  if (!data || data.length === 0) return <Card className="text-center py-10 text-gray-500">No cash received from this rider yet.</Card>;
-  return (
-    <Card>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-gray-500 border-b">
-              <th className="py-2 pr-4">Received</th><th className="py-2 pr-4">Amount</th><th className="py-2 pr-4">Covers</th><th className="py-2 pr-4">Received by</th><th className="py-2">Note</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.map((s) => (
-              <tr key={s.id} className="border-b last:border-0">
-                <td className="py-2 pr-4 whitespace-nowrap">{formatDateTime(s.receivedAt)}</td>
-                <td className="py-2 pr-4 font-semibold">{formatCurrency(s.amount)}{s.status !== 'received' ? <span className="ml-1 text-xs text-red-600">({s.status})</span> : null}</td>
-                <td className="py-2 pr-4">{s.orderCount} order(s){s.attaCount ? ` + ${s.attaCount} atta` : ''}</td>
-                <td className="py-2 pr-4">{s.receivedByName || '—'}</td>
-                <td className="py-2 text-gray-600">{s.note || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  );
-};
-
 // ── Reviews & complaints ────────────────────────────────────────────────────
 const Feedback: React.FC<{ riderId: string }> = ({ riderId }) => {
   const { data, isLoading } = useQuery({ queryKey: ['rider-feedback', riderId], queryFn: () => riderService.getRiderFeedback(riderId) });
@@ -512,46 +487,6 @@ export function RiderPaymentModal({ rider, onClose }: { rider: Rider; onClose: (
         <Input label="Amount (Rs.)" type="number" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required />
         <Input label="Comment (optional)" value={comment} onChange={(e) => setComment(e.target.value)} />
         {needApproval && <ApproverFields phone={approvalPhone} password={approvalPassword} onPhone={setApprovalPhone} onPassword={setApprovalPassword} />}
-      </div>
-    </Modal>
-  );
-}
-
-function ReceiveRiderCashModal({ rider, pending, lines, onClose, onDone }: {
-  rider: Rider; pending: number; lines: number; onClose: () => void; onDone: () => void | Promise<void>;
-}) {
-  const queryClient = useQueryClient();
-  const [password, setPassword] = useState('');
-  const [note, setNote] = useState('');
-  const mut = useMutation({
-    mutationFn: () => riderService.receiveCashSettlement(rider.id, { password, note: note.trim() || undefined }),
-    onSuccess: async (data) => {
-      toast.success(`Received ${formatCurrency(data.amount)}`);
-      queryClient.invalidateQueries({ queryKey: ['rider-settlements', rider.id] });
-      await onDone();
-    },
-    onError: (e: unknown) => toast.error(errorView(e)?.message || 'Failed to receive cash'),
-  });
-  return (
-    <Modal isOpen onClose={onClose} title={`Receive cash from ${rider.fullName}`}
-      footer={
-        <div className="flex justify-end gap-3">
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => mut.mutate()} disabled={!password || pending <= 0 || mut.isPending} isLoading={mut.isPending}>Confirm receipt</Button>
-        </div>
-      }>
-      <div className="space-y-4">
-        <div className="bg-red-50 rounded-lg p-4">
-          <p className="text-sm text-red-700">Count this cash from the rider</p>
-          <p className="text-2xl font-bold text-red-900">{formatCurrency(pending)}</p>
-          <p className="text-xs text-red-700 mt-1">Covers {lines} delivery line(s): order cash minus the rider's pay, plus atta charges.</p>
-        </div>
-        <Input label="Your admin password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Confirms you received the cash" />
-        <div>
-          <label htmlFor="riderdetail-f2" className="block text-sm font-medium text-gray-700 mb-1">Note (optional)</label>
-          <textarea id="riderdetail-f2" value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={300}
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500" />
-        </div>
       </div>
     </Modal>
   );

@@ -4,8 +4,8 @@
 // Everything the admin panel's Riders hub needs: list (all riders, with live
 // load + online state), full record for editing, create/update, block /
 // unblock, delete (only when hands are empty), per-slot pay, stats + cash
-// position (shared with the rider app via utils/riderStats), cash hand-over,
-// task history and customer feedback.
+// position (shared with the rider app via utils/riderStats), task history and
+// customer feedback. The cash hand-over itself is in riderCash.ts.
 // ============================================================================
 
 import { asCaughtError } from '../../utils/caughtError';
@@ -23,16 +23,17 @@ import {
   requireCityScope,
 } from '../../utils/cityScope';
 import {
-  hasAttaCashColumns,
-  hasRiderCashSettlementTables,
+  hasRiderCashHandIns,
   hasRiderTaskArrivedColumn,
   hasRiderUrgentChargeColumn,
 } from '../../config/riderSchema';
-import { hasOrderCashReceivedColumn } from '../../config/controlsSchema';
+import { hasOrderStatusHistory } from '../../config/controlsSchema';
 import { hasFeedbackTables } from '../../config/feedbackSchema';
 import { computeRiderStats } from '../../utils/riderStats';
+import { cashSqlFlags, fromPaisa, openCashLines, owedPaisa, rsText } from '../../utils/riderCash';
 import { resolveDutyStatus } from '../../utils/riderAvailability';
 import { revokeAllUserRefreshTokens } from '../../services/refreshToken.service';
+import { clearPinFailures, passwordLockKey } from '../../config/pinLockout';
 import { emitToUser, syncUserSockets } from '../../config/socket';
 
 const SALT_ROUNDS = 12;
@@ -46,7 +47,7 @@ const ONLINE_WINDOW_MIN = 10;
  * doesn't exist OR belongs to another city (a scoped admin must never act on it
  * by guessing an id). Super-admins (unrestricted) always pass.
  */
-async function riderInScope(req: Request, id: string): Promise<boolean> {
+export async function riderInScope(req: Request, id: string): Promise<boolean> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return false;
   const r = await query('SELECT city_id FROM riders WHERE id = $1 AND deleted_at IS NULL', [id]);
   if (r.rows.length === 0) return false;
@@ -82,6 +83,7 @@ const RIDER_LIST_COLUMNS = `
       ST_Y(r.current_location::geometry) as latitude,
       r.location_accuracy,
       r.location_updated_at,
+      (to_jsonb(r)->>'password_reset_requested_at')::timestamptz AS password_reset_requested_at, -- null before migration 81
       (r.location_updated_at IS NOT NULL
         AND r.location_updated_at > NOW() - INTERVAL '${ONLINE_WINDOW_MIN} minutes'
         AND r.status NOT IN ('offline', 'on_leave')) AS is_online,
@@ -350,6 +352,7 @@ export const updateRider = asyncHandler(async (req: Request, res: Response) => {
   }
 
   const avatarUrl = req.file?.url || undefined;
+  const canClearRequest = await hasOrderStatusHistory(); // same migration (81)
 
   try {
     await withTransaction(async (client) => {
@@ -384,6 +387,8 @@ export const updateRider = asyncHandler(async (req: Request, res: Response) => {
       if (cnic) { riderFields.push(`cnic = $${ri++}`); riderParams.push(formatCnic(String(cnic))); }
       if (vehicle_type) { riderFields.push(`vehicle_type = $${ri++}`); riderParams.push(vehicle_type); }
       if (vehicle_number) { riderFields.push(`vehicle_number = $${ri++}`); riderParams.push(String(vehicle_number).trim().toUpperCase()); }
+      // The office answered his request, if there was one.
+      if (password && canClearRequest) riderFields.push('password_reset_requested_at = NULL');
       setNullable('driving_license_number', driving_license_number);
       setNullable('emergency_contact_name', emergency_contact_name);
       setNullable(
@@ -410,6 +415,9 @@ export const updateRider = asyncHandler(async (req: Request, res: Response) => {
   // A new password or phone ends the rider's current sessions.
   if (password || phone) {
     await kickRider(id, 'Your login details were changed by the admin. Please sign in again.');
+    // Wrong guesses of the OLD password must not keep him out with the new one.
+    const now = await query('SELECT phone FROM users WHERE id = $1', [userId]);
+    if (now.rows[0]?.phone) await clearPinFailures(passwordLockKey('rider', now.rows[0].phone));
   }
 
   const updated = await query(
@@ -427,7 +435,9 @@ export const updateRider = asyncHandler(async (req: Request, res: Response) => {
 
 /**
  * Delete a rider (soft delete). Refused while the rider still carries tasks —
- * those orders would otherwise stay "out for delivery" with nobody on them.
+ * those orders would otherwise stay "out for delivery" with nobody on them —
+ * and while he holds company cash: a deleted rider is on no list any more, so
+ * his debt disappeared with him.
  * DELETE /api/admin/riders/:id
  */
 export const deleteRider = asyncHandler(async (req: Request, res: Response) => {
@@ -443,15 +453,30 @@ export const deleteRider = asyncHandler(async (req: Request, res: Response) => {
     );
   }
 
-  const result = await query(
-    "UPDATE riders SET deleted_at = NOW(), status = 'offline', updated_by = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id, user_id",
-    [id, req.user?.id ?? null]
-  );
-  if (result.rows.length === 0) return notFoundResponse(res, 'Rider not found');
-  await query(`UPDATE users SET status = 'inactive', updated_at = NOW() WHERE id = $1`, [result.rows[0].user_id]);
+  const cashFlags = await cashSqlFlags();
+  const handInsReady = await hasRiderCashHandIns();
+  const out = await withTransaction(async (client): Promise<{ user_id?: string; refused?: string } | null> => {
+    const rider = await client.query('SELECT user_id FROM riders WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+    if (rider.rows.length === 0) return null;
+    const waiting = handInsReady
+      ? await client.query(`SELECT declared_amount FROM rider_cash_hand_ins WHERE rider_id = $1 AND status = 'waiting'`, [id])
+      : { rows: [] };
+    if (waiting.rows.length > 0) {
+      return { refused: `This rider has a cash hand-in of ${rsText(Number(waiting.rows[0].declared_amount))} waiting. Receive or reject it before deleting the rider.` };
+    }
+    const owed = fromPaisa(owedPaisa(await openCashLines(client, id, cashFlags)));
+    if (owed > 0) {
+      return { refused: `This rider still holds ${rsText(owed)} of company cash. Receive it before deleting the rider.` };
+    }
+    await client.query(`UPDATE riders SET deleted_at = NOW(), status = 'offline', updated_by = $2 WHERE id = $1`, [id, req.user?.id ?? null]);
+    return { user_id: rider.rows[0].user_id };
+  });
+  if (!out) return notFoundResponse(res, 'Rider not found');
+  if (out.refused) return errorResponse(res, out.refused, 409);
+  await query(`UPDATE users SET status = 'inactive', updated_at = NOW() WHERE id = $1`, [out.user_id]);
   await kickRider(id, 'Your rider account has been removed.');
   logger.info('Rider deleted', { riderId: id, by: req.user?.id });
-  await syncUserSockets(result.rows[0].user_id);
+  await syncUserSockets(out.user_id);
   successResponse(res, null, 'Rider deleted successfully');
 });
 
@@ -702,161 +727,6 @@ export const getRiderFeedback = asyncHandler(async (req: Request, res: Response)
   ]);
 
   successResponse(res, { reviews: reviews.rows, complaints: complaints.rows }, 'Rider feedback');
-});
-
-export const listRiderCashSettlements = asyncHandler(async (req: Request, res: Response) => {
-  const { id } = req.params;
-  if (!(await riderInScope(req, id))) return notFoundResponse(res, 'Rider not found');
-  if (!(await hasRiderCashSettlementTables())) return successResponse(res, [], 'Rider cash settlements');
-
-  const attaReady = await hasAttaCashColumns();
-  const result = await query<DbRow<{ amount: string }>>(
-    `SELECT s.id, s.amount, s.status, s.note, s.received_at,
-            u.full_name AS received_by_name,
-            (SELECT COUNT(*)::int FROM rider_cash_settlement_orders so WHERE so.settlement_id = s.id) AS order_count,
-            ${attaReady ? '(SELECT COUNT(*)::int FROM rider_cash_settlement_atta sa WHERE sa.settlement_id = s.id)' : '0'} AS atta_count
-       FROM rider_cash_settlements s
-       LEFT JOIN users u ON u.id = s.received_by
-      WHERE s.rider_id = $1
-      ORDER BY s.received_at DESC
-      LIMIT 100`,
-    [id]
-  );
-
-  return successResponse(
-    res,
-    result.rows.map((row) => ({
-      ...row,
-      amount: parseFloat(row.amount) || 0,
-      order_count: Number(row.order_count) || 0,
-      atta_count: Number(row.atta_count) || 0,
-    })),
-    'Rider cash settlements'
-  );
-});
-
-/**
- * Receive the rider's COD cash (orders: paid − rider pay; atta: full amount).
- * POST /api/admin/riders/:id/cash-settlements/receive   Body: { password, note? }
- */
-export const receiveRiderCashSettlement = asyncHandler(async (req: Request, res: Response) => {
-  const { id } = req.params;
-  const password = String(req.body?.password || '');
-  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : null;
-
-  if (!(await hasRiderCashSettlementTables())) {
-    return errorResponse(res, 'Rider cash settlement module is being set up. Please try again shortly.', 503);
-  }
-  if (!password) return errorResponse(res, 'Enter your password to confirm receipt.', 400);
-  if (!(await riderInScope(req, id))) return notFoundResponse(res, 'Rider not found');
-
-  const u = await query('SELECT password_hash FROM users WHERE id = $1', [req.user?.id]);
-  const hash = u.rows[0]?.password_hash;
-  if (!hash || !(await bcrypt.compare(password, hash))) {
-    return errorResponse(res, 'Incorrect password.', 400);
-  }
-
-  const attaReady = await hasAttaCashColumns();
-  const officeCashCol = await hasOrderCashReceivedColumn();
-  let out;
-  try {
-    out = await withTransaction(async (client) => {
-      const rider = await client.query('SELECT id, city_id, user_id FROM riders WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
-      if (rider.rows.length === 0) throw Object.assign(new Error('Rider not found'), { http: 404 });
-
-      const orders = await client.query(
-        `SELECT o.id, o.paid_amount, COALESCE(o.rider_delivery_charge, 0) AS rider_delivery_charge
-           FROM orders o
-          WHERE o.rider_id = $1
-            AND o.deleted_at IS NULL
-            AND o.status = 'delivered'
-            AND o.payment_method = 'cash_on_delivery'
-            AND o.payment_status = 'completed'
-            AND o.ocp_id IS NULL${officeCashCol ? '\n            AND o.cash_received_by IS NULL' : ''}
-            AND NOT EXISTS (
-              SELECT 1 FROM rider_cash_settlement_orders so WHERE so.order_id = o.id
-            )
-          ORDER BY o.delivered_at ASC NULLS LAST, o.placed_at ASC
-          FOR UPDATE`,
-        [id]
-      );
-      const orderLines = orders.rows
-        .map((order: any) => {
-          const paid = parseFloat(order.paid_amount) || 0;
-          const earned = parseFloat(order.rider_delivery_charge) || 0;
-          return { orderId: order.id as string, amount: Math.max(paid - earned, 0) };
-        });
-
-      let attaLines: { attaId: string; amount: number }[] = [];
-      if (attaReady) {
-        const atta = await client.query<DbRow<{ id: string; paid_amount: string }>>(
-          `SELECT ar.id, ar.paid_amount
-             FROM atta_requests ar
-            WHERE ar.collected_by_rider_id = $1
-              AND ar.status = 'delivered'
-              AND ar.paid_amount > 0
-              AND NOT EXISTS (SELECT 1 FROM rider_cash_settlement_atta sa WHERE sa.atta_request_id = ar.id)
-            FOR UPDATE`,
-          [id]
-        );
-        attaLines = atta.rows.map((row) => ({ attaId: row.id as string, amount: parseFloat(row.paid_amount) || 0 }));
-      }
-
-      if (orderLines.length === 0 && attaLines.length === 0) {
-        throw Object.assign(new Error('No COD cash is due from this rider.'), { http: 400 });
-      }
-
-      const amount = Math.round(
-        (orderLines.reduce((sum, line) => sum + line.amount, 0) + attaLines.reduce((sum, line) => sum + line.amount, 0)) * 100
-      ) / 100;
-      if (amount <= 0) {
-        throw Object.assign(new Error('No payable cash is due from this rider.'), { http: 400 });
-      }
-
-      const settlement = await client.query(
-        `INSERT INTO rider_cash_settlements (rider_id, city_id, amount, note, received_by)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, amount, received_at`,
-        [id, rider.rows[0].city_id || null, amount, note, req.user?.id ?? null]
-      );
-      const settlementId = settlement.rows[0].id;
-
-      for (const line of orderLines) {
-        await client.query(
-          `INSERT INTO rider_cash_settlement_orders (settlement_id, order_id, amount) VALUES ($1, $2, $3)`,
-          [settlementId, line.orderId, line.amount]
-        );
-      }
-      for (const line of attaLines) {
-        await client.query(
-          `INSERT INTO rider_cash_settlement_atta (settlement_id, atta_request_id, amount) VALUES ($1, $2, $3)`,
-          [settlementId, line.attaId, line.amount]
-        );
-      }
-
-      return {
-        id: settlementId,
-        amount: parseFloat(settlement.rows[0].amount) || 0,
-        orders: orderLines.length,
-        atta: attaLines.length,
-        received_at: settlement.rows[0].received_at,
-        rider_user_id: rider.rows[0].user_id,
-      };
-    });
-  } catch (errCaught: unknown) {
-    const err = asCaughtError(errCaught);
-    if (err?.http === 404) return notFoundResponse(res, err.message);
-    if (err?.http === 400) return errorResponse(res, err.message, 400);
-    throw err;
-  }
-
-  emitToUser(out.rider_user_id, 'rider:cash_received', {
-    amount: out.amount,
-    message: `Office received Rs ${out.amount} cash from you.`,
-  });
-  logger.info('Rider COD cash received', { settlementId: out.id, riderId: id, amount: out.amount, by: req.user?.id });
-  const { rider_user_id: _ignored, ...publicOut } = out;
-  return successResponse(res, publicOut, 'Rider cash received');
 });
 
 /**

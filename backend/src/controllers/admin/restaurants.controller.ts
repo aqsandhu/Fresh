@@ -14,6 +14,8 @@ import {
 } from '../../utils/response';
 import { resolveCityScope, cityIdClause, cityRowInScope, orderInScope } from '../../utils/cityScope';
 import { emitOrderUpdate, emitOrderEventToAdmins, emitToCityAdmins } from '../../config/socket';
+import { setStatusContext } from '../../utils/orderStatusContext';
+import { hasOrderStatusHistory } from '../../config/controlsSchema';
 import { isValidOrderTransition, ORDER_STATUS_TIMESTAMPS, restoreOrderInventory } from '../../utils/orderStatus';
 import { upsertGlobalSiteSetting } from '../../utils/siteSettings';
 import { deliveryFigure, placeRestaurantOrder } from '../../utils/restaurantOrders';
@@ -332,6 +334,7 @@ export const updateRestaurantOrderStatus = asyncHandler(async (req: Request, res
           { http: 400 }
         );
       }
+      if (await hasOrderStatusHistory()) await setStatusContext(client, { actorId: req.user?.id, actorRole: 'office' });
       const sets: string[] = ['updated_at = NOW()', 'status = $1'];
       const params: unknown[] = [status];
       const tsCol = ORDER_STATUS_TIMESTAMPS[status as keyof typeof ORDER_STATUS_TIMESTAMPS];

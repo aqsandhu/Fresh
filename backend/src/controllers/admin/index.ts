@@ -3,6 +3,7 @@
 export * from './analytics.controller';
 export * from './orders.controller';
 export * from './riders.controller';
+export * from './riderCash';
 export * from './products.controller';
 export * from './users.controller';
 export * from './settings.controller';

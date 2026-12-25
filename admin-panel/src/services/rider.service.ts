@@ -6,7 +6,6 @@ import type {
   RiderStats,
   RiderDeliveryCharge,
   RiderTaskRow,
-  RiderCashSettlement,
   RiderFeedback,
   Pagination,
 } from '@/types';
@@ -171,33 +170,6 @@ export const riderService = {
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
       throw failure(error, 'Failed to load rider feedback');
-    }
-  },
-
-  getCashSettlements: async (id: string): Promise<RiderCashSettlement[]> => {
-    try {
-      const response = await api.get<ApiResponse<RiderCashSettlement[]>>(`/admin/riders/${id}/cash-settlements`);
-      return response.data || [];
-    } catch (errorCaught: unknown) {
-      const error = asCaughtError(errorCaught);
-      throw failure(error, 'Failed to load cash hand-overs');
-    }
-  },
-
-  receiveCashSettlement: async (
-    id: string,
-    data: { password: string; note?: string }
-  ): Promise<{ id: string; amount: number; orders: number; atta?: number; receivedAt: string }> => {
-    try {
-      const response = await api.post<ApiResponse<{ id: string; amount: number; orders: number; atta?: number; receivedAt: string }>>(
-        `/admin/riders/${id}/cash-settlements/receive`,
-        data
-      );
-      return unwrap(response);
-    } catch (errorCaught: unknown) {
-      const error = asCaughtError(errorCaught);
-      console.error('Error receiving rider cash:', error);
-      throw failure(error, 'Failed to receive rider cash');
     }
   },
 

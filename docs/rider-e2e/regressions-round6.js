@@ -159,7 +159,7 @@ async function run(opts = {}) {
     const p = await product('R6Deliv', 50);
     await addToCart(c, p, 4);
     const o = orderIdOf(await checkout(c, wide));
-    for (const s of ['confirmed', 'preparing', 'ready_for_pickup', 'out_for_delivery']) await call('PUT', `/admin/orders/${o}/status`, A, { status: s }, H);
+    for (const s of ['confirmed', 'preparing', 'ready_for_pickup', 'out_for_delivery']) await call('PUT', `/admin/orders/${o}/status`, A, { status: s, reason: 'Office delivers it' }, H);
     await Promise.all([1, 2, 3, 4, 5].map(() => call('PUT', `/admin/orders/${o}/status`, A, { status: 'delivered' }, H)));
     const st = await stock(p);
     check('office "delivered" pressed 5 times at once → stock taken once', `${st.s}/${st.r}`, '46/0');
@@ -169,7 +169,7 @@ async function run(opts = {}) {
     const p = await product('R6Out', 50);
     await addToCart(c, p, 2);
     const o = orderIdOf(await checkout(c, wide));
-    for (const s of ['confirmed', 'preparing', 'ready_for_pickup', 'out_for_delivery']) await call('PUT', `/admin/orders/${o}/status`, A, { status: s }, H);
+    for (const s of ['confirmed', 'preparing', 'ready_for_pickup', 'out_for_delivery']) await call('PUT', `/admin/orders/${o}/status`, A, { status: s, reason: 'Office delivers it' }, H);
     check('the customer cannot cancel once the rider is on the way', (await call('PUT', `/orders/${o}/cancel`, c.token, { reason: 'x' })).status, 409);
   }
 
@@ -190,7 +190,7 @@ async function run(opts = {}) {
     const p = await product('R6RD', 50);
     await addToCart(c, p, 4);
     const o = orderIdOf(await checkout(c, wide));
-    for (const s of ['confirmed', 'preparing', 'ready_for_pickup']) await call('PUT', `/admin/orders/${o}/status`, A, { status: s }, H);
+    for (const s of ['confirmed', 'preparing', 'ready_for_pickup']) await call('PUT', `/admin/orders/${o}/status`, A, { status: s, reason: 'Office delivers it' }, H);
     await call('PUT', `/admin/orders/${o}/assign-rider`, A, { rider_id: r1.id }, H);
     const task = (await call('GET', '/rider/tasks/active', r1.token)).data?.[0]?.id;
     await call('PUT', `/rider/tasks/${task}/pickup`, r1.token, {});
@@ -207,7 +207,13 @@ async function run(opts = {}) {
     const st = await stock(p);
     check('rider "delivered" pressed 5 times at once → stock taken once, one delivery counted',
       `${st.s}/${st.r}/${await one(`select total_deliveries from riders where id = $1`, [r1.id])}`, '46/0/1');
-    check('…a delivered task cannot be delivered or reported again', `${(await call('PUT', `/rider/tasks/${task}/deliver`, r1.token, {})).status}/${(await call('POST', `/rider/tasks/${task}/cancel`, r1.token, { reason: 'late' })).status}`, '409/409');
+// The rider app sends a delivery again when the answer was lost: his own one is
+    // confirmed (it used to be a 409, and the app threw the delivery away), books
+    // nothing twice, and can no longer be reported as a problem.
+    const again = await call('PUT', `/rider/tasks/${task}/deliver`, r1.token, {});
+    check('…a delivered task sent again is confirmed as already done; it cannot be reported any more', `${again.status}/${again.data?.alreadyDone}/${(await call('POST', `/rider/tasks/${task}/cancel`, r1.token, { reason: 'late' })).status}`, '200/true/409');
+    const st2 = await stock(p);
+    check('…and nothing is booked a second time', `${st2.s}/${st2.r}/${await one(`select total_deliveries from riders where id = $1`, [r1.id])}`, '46/0/1');
     await Promise.all([1, 2, 3, 4].map(() => call('POST', `/admin/riders/${r1.id}/cash-settlements/receive`, A, { password: 'Admin12345', otp: OTP }, H)));
     check('office "cash received" pressed 4 times at once → one hand-over for the order\'s amount',
       await one(`select count(*)::text || '/' || coalesce(sum(amount), 0)::int::text from rider_cash_settlements where rider_id = $1`, [r1.id]),

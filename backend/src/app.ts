@@ -57,12 +57,14 @@ import { query as dbQuery } from './config/database';
 import { runReconciliation } from './utils/reconciliation';
 import { runAbandonedCartReminders } from './controllers/marketing.controller';
 import { runExclusively } from './utils/leaderLock';
+import { endDutyOfSilentRiders } from './utils/riderSilence';
 import { reportJobFailure } from './utils/jobAlerts';
 
 let reconciliationTimer: NodeJS.Timeout | null = null;
 let reconciliationKickoffTimer: NodeJS.Timeout | null = null;
 let marketingTimer: NodeJS.Timeout | null = null;
 let marketingKickoffTimer: NodeJS.Timeout | null = null;
+let riderSilenceTimer: NodeJS.Timeout | null = null;
 let dbRetryTimer: NodeJS.Timeout | null = null;
 
 /** Hourly abandoned-cart reminder pass (no-op unless enabled in settings). */
@@ -78,6 +80,16 @@ function startMarketingScheduler(): void {
   marketingKickoffTimer = setTimeout(tick, 2 * 60 * 1000); // first pass ~2 min after boot
   marketingTimer = setInterval(tick, HOUR);
   logger.info('Marketing scheduler started (hourly)');
+}
+
+/** Every 2 minutes: a rider whose phone went silent is taken off duty. */
+function startRiderSilenceCheck(): void {
+  if (process.env.NODE_ENV === 'test' || riderSilenceTimer) return;
+  riderSilenceTimer = setInterval(() => {
+    runExclusively('scheduler:rider-silence', () => endDutyOfSilentRiders()).catch((e) =>
+      reportJobFailure('rider-silence', 'The check for riders without a position', e)
+    );
+  }, 2 * 60 * 1000);
 }
 
 /** Daily books-watchdog. Runs ~1 min after boot only if overdue (>20h), then
@@ -108,11 +120,13 @@ function startReconciliationScheduler(): void {
  *  against a closing pool. Safe to call repeatedly. */
 function stopSchedulers(): void {
   if (marketingTimer) clearInterval(marketingTimer);
+  if (riderSilenceTimer) clearInterval(riderSilenceTimer);
   if (reconciliationTimer) clearInterval(reconciliationTimer);
   if (marketingKickoffTimer) clearTimeout(marketingKickoffTimer);
   if (reconciliationKickoffTimer) clearTimeout(reconciliationKickoffTimer);
   if (dbRetryTimer) clearTimeout(dbRetryTimer);
   marketingTimer = null;
+  riderSilenceTimer = null;
   reconciliationTimer = null;
   marketingKickoffTimer = null;
   reconciliationKickoffTimer = null;
@@ -558,6 +572,7 @@ const startServer = async () => {
         }
         // Start the daily reconciliation watchdog once the DB/schema is ready.
         startReconciliationScheduler();
+    startRiderSilenceCheck();
         // Hourly abandoned-cart reminder pass (gated by marketing settings).
         startMarketingScheduler();
         // Admin bootstrap: no-op unless ADMIN_PHONE and ADMIN_PASSWORD env vars

@@ -1,6 +1,6 @@
 import apiService, { ApiError } from './api';
 import { getStoredRefreshToken } from '../lib/secureTokens';
-import { LoginCredentials, LoginResponse, Rider, ApiResponse, RiderStatus } from '../types';
+import { LoginCredentials, LoginResponse, Rider, ApiResponse, OffDutyReason, RiderStatus } from '../types';
 import { toNumber, toNumberOrNull } from '../utils/helpers';
 
 const RIDER_STATUSES: readonly RiderStatus[] = ['available', 'busy', 'offline', 'on_leave'];
@@ -67,9 +67,14 @@ class AuthService {
     await apiService.post<ApiResponse<void>>('/auth/logout', refreshToken ? { refreshToken } : undefined);
   }
 
-  async updateDutyStatus(onDuty: boolean): Promise<void> {
+  /** `reason`: why duty ended by itself; the office sees it. */
+  async updateDutyStatus(onDuty: boolean, reason?: OffDutyReason): Promise<void> {
     const response = await apiService.put<ApiResponse<void>>('/rider/status', {
       status: onDuty ? 'available' : 'offline',
+      // This version sends a position every 2 minutes on duty, so the server
+      // may take a long silence as "cannot be followed".
+      ...(onDuty ? { heartbeat: true } : {}),
+      ...(reason ? { reason } : {}),
     });
     if (!response?.success) {
       throw new ApiError(response?.message || 'Failed to update status', null);

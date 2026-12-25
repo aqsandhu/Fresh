@@ -5,6 +5,7 @@ import { Request, Response } from 'express';
 import { query } from '../../config/database';
 import { asyncHandler } from '../../middleware';
 import { successResponse, notFoundResponse, errorResponse } from '../../utils/response';
+import { hasOrderStatusHistory } from '../../config/controlsSchema';
 import { hasRestaurantDeliveryColumns } from '../../config/restaurantSchema';
 import { emitRiderEventToAdmins, emitRiderLocationUpdate } from '../../config/socket';
 import { resolveDutyStatus } from '../../utils/riderAvailability';
@@ -122,9 +123,21 @@ export const updateLocation = asyncHandler(async (req: Request, res: Response) =
   successResponse(res, null, 'Location updated successfully');
 });
 
+/** Why the rider's phone ended the duty by itself (sent by the rider app). */
+const OFF_DUTY_REASONS: Record<string, string> = {
+  location_off: 'location is switched off on the phone',
+  location_not_always: 'location is no longer allowed "all the time"',
+  location_not_precise: 'the phone gives only an approximate location',
+};
+
 /**
  * Duty toggle
- * PUT /api/rider/status   Body: { status: 'available' | 'offline' }
+ * PUT /api/rider/status   Body: { status: 'available' | 'offline', reason? }
+ *
+ * `reason` comes with 'offline' when the app ended the duty by itself because
+ * live location is gone (see OFF_DUTY_REASONS; anything else is ignored). It is
+ * passed on to the office, not stored. If he still holds orders, the office
+ * gets an alert of its own: nobody can follow those orders now.
  *
  * 'available' with tasks still in hand is stored as 'busy' so dispatch sees
  * the real load; 'busy' itself is derived, never chosen by the rider.
@@ -138,15 +151,22 @@ export const updateStatus = asyncHandler(async (req: Request, res: Response) => 
   if (!['available', 'offline', 'on_leave'].includes(status)) {
     return errorResponse(res, 'Invalid status', 400);
   }
+  const reason: string | null =
+    status === 'offline' && Object.keys(OFF_DUTY_REASONS).includes(req.body.reason)
+      ? req.body.reason
+      : null;
 
   const riderId = await resolveRiderId(req.user.id);
   if (!riderId) return notFoundResponse(res, 'Rider not found');
 
   const active = await query(
-    `SELECT COUNT(*)::int AS n FROM rider_tasks WHERE rider_id = $1 AND status IN ('assigned', 'in_progress')`,
+    `SELECT COUNT(*)::int AS n, (SELECT status::text FROM riders WHERE id = $1) AS was
+       FROM rider_tasks WHERE rider_id = $1 AND status IN ('assigned', 'in_progress')`,
     [riderId]
   );
   const activeTasks = Number(active.rows[0]?.n || 0);
+  // The phone sends it again when the answer got lost: one alert is enough.
+  const alreadyOff = active.rows[0]?.was === 'offline';
   const finalStatus = resolveDutyStatus(status, activeTasks > 0);
 
   const result = await query(
@@ -154,10 +174,40 @@ export const updateStatus = asyncHandler(async (req: Request, res: Response) => 
      RETURNING id, status, location_updated_at`,
     [finalStatus, riderId]
   );
+  // From here on the phone sends a position every 2 minutes (utils/riderSilence.ts).
+  if (await hasOrderStatusHistory()) {
+    await query(`UPDATE riders SET location_heartbeat_since = CASE WHEN $2::boolean THEN NOW() END WHERE id = $1`, [
+      riderId, status === 'available' && req.body.heartbeat === true,
+    ]);
+  }
 
-  emitRiderEventToAdmins(riderId, 'rider:status', { riderId, status: finalStatus, activeTasks });
+  emitRiderEventToAdmins(riderId, 'rider:status', { riderId, status: finalStatus, activeTasks, reason });
+  if (reason) {
+    logger.warn('Rider went off duty: no live location', { riderId, reason, activeTasks });
+    if (activeTasks > 0 && !alreadyOff) await announceLocationLost(riderId, reason, activeTasks);
+  }
   successResponse(res, { ...result.rows[0], active_tasks: activeTasks }, 'Status updated successfully');
 });
+
+/** Tells the office that a rider with orders in hand can no longer be followed. */
+async function announceLocationLost(riderId: string, reason: string, activeTasks: number): Promise<void> {
+  try {
+    const info = await query(
+      `SELECT u.full_name AS rider_name FROM riders r JOIN users u ON u.id = r.user_id WHERE r.id = $1`,
+      [riderId]
+    );
+    const riderName: string | null = info.rows[0]?.rider_name ?? null;
+    emitRiderEventToAdmins(riderId, 'rider:location_lost', {
+      riderId,
+      riderName,
+      reason,
+      activeTasks,
+      message: `${riderName || 'A rider'} is off duty with ${activeTasks} order(s) in hand — ${OFF_DUTY_REASONS[reason]}. Please call them.`,
+    });
+  } catch (errCaught: unknown) {
+    logger.warn('announceLocationLost failed', { riderId, err: asCaughtError(errCaught)?.message });
+  }
+}
 
 // ── Address pin / door picture ──────────────────────────────────────────────
 

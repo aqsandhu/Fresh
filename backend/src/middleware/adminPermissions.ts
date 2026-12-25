@@ -82,7 +82,9 @@ function resolveRequiredPermissions(
   body?: Record<string, unknown>
 ): string[] | null {
   const m = method.toUpperCase();
-  const p = path.split('?')[0];
+  // Express also accepts "/orders/x/status/" and "/orders/x/STATUS": both used
+  // to miss the exact checks below and fall through to a wider permission (A8).
+  const p = path.split('?')[0].toLowerCase().replace(/\/{2,}/g, '/').replace(/(.)\/+$/, '$1');
 
   // ── Any-admin routes (profile/session/token) ──────────────────────────
   if (p === '/me') return ANY_ADMIN;
@@ -159,7 +161,7 @@ function resolveRequiredPermissions(
     return m === 'GET' ? ['customers.view'] : ['customers.update'];
   }
   if (p.startsWith('/riders')) {
-    if (p.includes('/cash-settlements')) {
+    if (p.includes('/cash-settlements') || p.includes('/cash-hand-ins')) {
       return m === 'GET' ? ['riders.view', 'finance.rider_cash.receive'] : ['finance.rider_cash.receive'];
     }
     return m === 'GET' ? ['riders.view', 'riders.manage'] : ['riders.manage'];

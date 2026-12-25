@@ -7,7 +7,7 @@ interface BottomActionBarProps {
   children: React.ReactNode;
 }
 
-/** Sticky, safe-area aware action container for the primary task actions. */
+/** Action buttons fixed below a scrolling page: put it after the ScrollView, in the normal flow, so it never covers content. */
 const BottomActionBar: React.FC<BottomActionBarProps> = ({ children }) => {
   const insets = useSafeAreaInsets();
   return (
@@ -17,15 +17,8 @@ const BottomActionBar: React.FC<BottomActionBarProps> = ({ children }) => {
   );
 };
 
-/** Height callers should add as bottom padding so content scrolls above the bar. */
-export const BOTTOM_BAR_CONTENT_PADDING = 140;
-
 const styles = StyleSheet.create({
   bar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
     backgroundColor: colors.surface,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,

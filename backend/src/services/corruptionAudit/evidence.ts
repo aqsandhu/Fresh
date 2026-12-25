@@ -23,6 +23,8 @@ import type { EvidencePack, Signal, Strength, Subject, SubjectType, SystemFindin
 import { type AuditCtx, type AuditPeriod, type SignalInput, type TokenInfo, r0, r2, cleanLabel } from './evidenceKit';
 import { periodTotals, weightEdits, wasteAndDowngrades, refunds, packedOrdersCancelled, coupons } from './signals/orderSignals';
 import { expensesAndPayroll, staffPurchases, priceDips, cashHolding } from './signals/moneySignals';
+import { riderCashDifferences } from './signals/riderCashSignals';
+import { orderStatusJumps } from './signals/orderStatusSignals';
 import { secondAdminApprovals, riders, collectionPoints, unownedFindings } from './signals/peopleSignals';
 
 // Kept here for the callers that import them from this file.
@@ -171,6 +173,8 @@ export async function buildEvidence(period: AuditPeriod): Promise<BuiltEvidence>
   await staffPurchases(ctx);
   await priceDips(ctx);
   await cashHolding(ctx);
+  await riderCashDifferences(ctx);
+  await orderStatusJumps(ctx);
   await secondAdminApprovals(ctx);
   await riders(ctx);
   await collectionPoints(ctx);

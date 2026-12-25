@@ -7,6 +7,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Riders } from '@/pages/Riders';
 import { riderService } from '@/services/rider.service';
+import { riderCashService } from '@/services/riderCash.service';
 import { settingsService } from '@/services/settings.service';
 import { financeService } from '@/services/finance.service';
 
@@ -25,16 +26,17 @@ jest.mock('@/components/ui/GoogleMarkerMap', () => ({ GoogleMarkerMap: () => <di
 jest.mock('@/components/riders/RiderFormModal', () => ({ RiderFormModal: ({ isOpen, editing }: any) => (isOpen ? <div>rider form {editing?.fullName || 'new'}</div> : null) }));
 jest.mock('@/services/rider.service', () => ({
   riderService: {
-    getRiders: jest.fn(), deleteRider: jest.fn(), updateRiderStatus: jest.fn(), verifyRider: jest.fn(), getRiderLocation: jest.fn(),
-    getRiderStats: jest.fn(), getRiderTasks: jest.fn(), getCashSettlements: jest.fn(), getRiderFeedback: jest.fn(),
-    setDeliveryCharges: jest.fn(), receiveCashSettlement: jest.fn(),
+    getRiders: jest.fn(), updateRider: jest.fn(), deleteRider: jest.fn(), updateRiderStatus: jest.fn(), verifyRider: jest.fn(), getRiderLocation: jest.fn(),
+    getRiderStats: jest.fn(), getRiderTasks: jest.fn(), getRiderFeedback: jest.fn(), setDeliveryCharges: jest.fn(),
   },
 }));
+jest.mock('@/services/riderCash.service', () => ({ riderCashService: { getWaiting: jest.fn(), getRiderCash: jest.fn(), receive: jest.fn(), reject: jest.fn() } }));
 jest.mock('@/services/settings.service', () => ({ settingsService: { getTimeSlots: jest.fn() } }));
 jest.mock('@/services/finance.service', () => ({ financeService: { addRiderPayment: jest.fn() } }));
 
 const toast = require('react-hot-toast').default;
 const svc = riderService as jest.Mocked<typeof riderService>;
+const cashSvc = riderCashService as jest.Mocked<typeof riderCashService>;
 
 const bilal = { id: 'r1', fullName: 'Bilal Rider', phone: '03001230001', vehicleType: 'bike', status: 'available', verificationStatus: 'verified', activeTasks: 0, isOnline: true, rating: 4.5, ratingCount: 10 };
 const busy = { id: 'r2', fullName: 'Busy Bee', phone: '03001230002', vehicleType: 'car', status: 'busy', verificationStatus: 'verified', activeTasks: 2 };
@@ -55,9 +57,9 @@ beforeEach(() => {
     urgentChargeSupported: true,
   } as any);
   svc.getRiderTasks.mockResolvedValue({ tasks: [], pagination: { page: 1, totalPages: 1 } } as any);
-  svc.getCashSettlements.mockResolvedValue([] as any);
+  cashSvc.getRiderCash.mockResolvedValue({ supported: true, owed: 1700, deliveries: 3, oldestAt: null, waiting: null, history: [] });
   svc.getRiderFeedback.mockResolvedValue({ reviews: [], complaints: [] } as any);
-  svc.receiveCashSettlement.mockResolvedValue({ amount: 1700 } as any);
+  cashSvc.receive.mockResolvedValue({ id: 's', amount: 1700 });
   (settingsService.getTimeSlots as jest.Mock).mockResolvedValue([{ id: 's1', startTime: '09:00:00', endTime: '12:00:00', slotName: 'Morning' }, { id: 's2', startTime: '17:00:00', endTime: '20:00:00' }]);
   (financeService.addRiderPayment as jest.Mock).mockResolvedValue({ id: 'p' });
   jest.spyOn(window, 'confirm').mockReturnValue(true);
@@ -109,6 +111,33 @@ describe('rider list', () => {
     expect(screen.getByText('rider form Bilal Rider')).toBeInTheDocument();
   });
 
+  it('a rider can be given a new password; it is shown once to tell the rider', async () => {
+    svc.updateRider.mockResolvedValue({} as any);
+    svc.getRiders.mockResolvedValue([{ id: 'r1', fullName: 'Bilal', phone: '+923001234567', vehicleType: 'bike', status: 'offline', verificationStatus: 'verified', passwordResetRequestedAt: new Date().toISOString() }] as any);
+    render(<Riders />);
+    fireEvent.click(await screen.findByRole('button', { name: /Asked for a new password/ }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('make sure it is really the rider');
+    fireEvent.change(within(dialog).getByLabelText('New password'), { target: { value: 'short' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change password' }));
+    expect(dialog).toHaveTextContent('At least 8 characters');
+    expect(svc.updateRider).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make one for me' }));
+    const made = (within(dialog).getByLabelText('New password') as HTMLInputElement).value;
+    expect(made).toMatch(/^[a-z]{5}[2-9]{4}$/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change password' }));
+    expect(await within(dialog).findByText(made)).toBeInTheDocument();
+    expect(svc.updateRider).toHaveBeenCalledWith('r1', expect.any(FormData));
+    expect((svc.updateRider.mock.calls[0][1] as FormData).get('password')).toBe(made);
+  });
+
+  it('without riders.manage there is no password button', async () => {
+    mockUser.permissions = ['riders.view'];
+    render(<Riders />);
+    await waitFor(() => expect(svc.getRiders).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Change password' })).toBeNull();
+  });
+
   it('a failed load says why', async () => {
     svc.getRiders.mockRejectedValue(new Error('Failed to fetch riders'));
     render(<Riders />);
@@ -128,10 +157,11 @@ describe('rider detail', () => {
     expect(screen.getByText('4.5 (10)')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Receive cash/ }));
     const d = screen.getByRole('dialog', { name: 'Receive cash from Bilal Rider' });
-    expect(within(d).getByText('Covers 3 delivery line(s): order cash minus the rider\'s pay, plus atta charges.')).toBeInTheDocument();
+    expect(await within(d).findByText(/3 delivery\(ies\): cash minus the rider's pay, plus atta/)).toBeInTheDocument();
+    fireEvent.change(within(d).getByLabelText(/Counted/), { target: { value: '1700' } });
     fireEvent.change(within(d).getByLabelText('Your admin password'), { target: { value: 'Manager123' } });
     fireEvent.click(within(d).getByRole('button', { name: 'Confirm receipt' }));
-    await waitFor(() => expect(svc.receiveCashSettlement).toHaveBeenCalledWith('r1', { password: 'Manager123', note: undefined }));
+    await waitFor(() => expect(cashSvc.receive).toHaveBeenCalledWith('r1', expect.objectContaining({ password: 'Manager123', note: undefined, amount: 1700, expectedOwed: 1700 })));
   });
 
   it('per-slot pay: a blank slot is left out, urgent pay is sent, a negative value blocks saving', async () => {
@@ -160,7 +190,7 @@ describe('rider detail', () => {
     fireEvent.click(screen.getByRole('button', { name: /History/ }));
     await waitFor(() => expect(svc.getRiderTasks).toHaveBeenCalledWith('r1', 'history', 1));
     fireEvent.click(screen.getByRole('button', { name: /Cash hand-overs/ }));
-    await waitFor(() => expect(svc.getCashSettlements).toHaveBeenCalledWith('r1'));
+    await waitFor(() => expect(cashSvc.getRiderCash).toHaveBeenCalledWith('r1'));
     fireEvent.click(screen.getByRole('button', { name: /Reviews & complaints/ }));
     await waitFor(() => expect(svc.getRiderFeedback).toHaveBeenCalledWith('r1'));
     fireEvent.click(screen.getByRole('button', { name: /Back to riders/ }));

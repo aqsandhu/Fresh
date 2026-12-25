@@ -1,16 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl, ScrollView, TouchableOpacity } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTaskStore } from '../../store/taskStore';
 import { useAuthStore } from '../../store/authStore';
 import { useT } from '../../i18n';
+import UnsentBanner from '../../components/UnsentBanner';
 import { ScreenHeader, Card, StatTile, SectionTitle, EmptyState, Banner } from '../../components/ui';
 import { colors, radius, spacing, typography } from '../../theme';
 import { formatCurrency, formatDateTime } from '../../utils/helpers';
-import type { RootStackParamList, Task, RiderStatsData, CashSettlement } from '../../types';
-import { taskService } from '../../services/task.service';
+import type { RootStackParamList, Task, RiderStatsData } from '../../types';
+import { useCashStore } from '../../store/cashStore';
+import { HandInCash, HandOverRow } from './HandInCash';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 type Period = keyof RiderStatsData['stats'];
@@ -23,19 +25,24 @@ const EarningsScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const { myStats, completedTasks, hasLoadedCompleted, fetchMyStats, fetchCompletedTasks } = useTaskStore();
   const rider = useAuthStore((s) => s.rider);
-  const [settlements, setSettlements] = useState<CashSettlement[]>([]);
+  const cash = useCashStore((s) => (s.riderId === (rider?.id ?? null) ? s.data : null));
+  const loadCash = useCashStore((s) => s.load);
+  const handOvers = cash?.history ?? [];
 
   const load = useCallback(async () => {
     await Promise.all([
       fetchMyStats(),
       fetchCompletedTasks(),
-      taskService.getCashSettlements().then(setSettlements).catch(() => {}),
+      loadCash().catch(() => {}),
     ]);
-  }, [fetchMyStats, fetchCompletedTasks]);
+  }, [fetchMyStats, fetchCompletedTasks, loadCash]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  // Each time the tab opens: a delivery made since changes what he owes.
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load])
+  );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -85,6 +92,7 @@ const EarningsScreen: React.FC = () => {
 
       <View style={styles.block}>
         <SectionTitle title={t('earnings.cashTitle')} />
+        <UnsentBanner />
         <Card>
           <CashRow label={t('earnings.cashWithYou')} value={formatCurrency(pay?.cashInHand ?? 0)} />
           <CashRow label={t('earnings.yourShare')} value={`− ${formatCurrency(pay?.unsettledEarned ?? 0)}`} />
@@ -96,9 +104,11 @@ const EarningsScreen: React.FC = () => {
               <Text style={[styles.dueAmount, { color: due > 0 ? colors.text : colors.success }]}>{formatCurrency(due)}</Text>
               <Text style={styles.dueHint}>
                 {due > 0 ? `${t('earnings.dueHint')} ${t('earnings.pendingLines', { count: pay?.pendingLines ?? 0 })}` : t('earnings.allSettled')}
+                {due > 0 && cash?.oldestAt ? ` ${t('handIn.oldest', { when: formatDateTime(cash.oldestAt) })}` : ''}
               </Text>
             </View>
           </View>
+          <HandInCash onChanged={() => void fetchMyStats()} />
           <View style={styles.divider} />
           <CashRow label={t('earnings.handedOverTotal')} value={formatCurrency(pay?.totalSettled ?? 0)} />
           {(pay?.nonCashEarned ?? 0) > 0 ? <CashRow label={t('earnings.nonCashEarned')} value={formatCurrency(pay?.nonCashEarned ?? 0)} /> : null}
@@ -106,29 +116,19 @@ const EarningsScreen: React.FC = () => {
       </View>
 
       <View style={styles.block}>
-        <SectionTitle title={t('earnings.settlements')} count={settlements.length} />
+        <SectionTitle title={t('earnings.settlements')} count={handOvers.length} />
         <Card>
-          {settlements.length === 0 ? (
+          {handOvers.length === 0 ? (
             <Text style={styles.historyMeta}>{t('earnings.noSettlements')}</Text>
           ) : (
-            settlements.slice(0, 10).map((st, i) => (
-              <View key={st.id} style={[styles.settlementRow, i > 0 && styles.settlementBorder]}>
-                <View style={styles.flex}>
-                  <Text style={styles.historyTitle}>{formatCurrency(st.amount)}</Text>
-                  <Text style={styles.historyMeta}>
-                    {formatDateTime(st.receivedAt)} · {t('earnings.settlementRow', { orders: st.orderCount, atta: st.attaCount, by: st.receivedByName || '—' })}
-                  </Text>
-                </View>
-                <MaterialCommunityIcons name="check-circle" size={20} color={colors.success} />
-              </View>
-            ))
+            handOvers.slice(0, 10).map((h, i) => <HandOverRow key={h.id} item={h} first={i === 0} />)
           )}
         </Card>
       </View>
 
       <View style={styles.block}>
         <SectionTitle title={t('earnings.totalLifetime')} />
-        <View style={styles.tiles}>
+        <View style={[styles.tiles, styles.tilesInBlock]}>
           <StatTile label={t('profile.totalEarned')} value={formatCurrency(pay?.totalEarned ?? rider?.totalEarnings ?? 0)} icon="trophy-outline" />
           <StatTile label={t('profile.totalDeliveries')} value={String(rider?.totalDeliveries ?? 0)} icon="motorbike" />
         </View>
@@ -172,10 +172,11 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: colors.gray900, borderColor: colors.gray900 },
   chipText: { fontSize: typography.size.sm, fontWeight: typography.weight.semibold, color: colors.textSecondary },
   chipTextOn: { color: colors.white },
-  tiles: { flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.lg },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg },
+  tilesInBlock: { paddingHorizontal: 0 },
   block: { marginTop: spacing.xl, paddingHorizontal: spacing.lg },
-  cashRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
-  cashLabel: { fontSize: typography.size.md, color: colors.textSecondary },
+  cashRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md, paddingVertical: 6 },
+  cashLabel: { flex: 1, fontSize: typography.size.md, color: colors.textSecondary },
   cashValue: { fontSize: typography.size.md, color: colors.text, fontWeight: typography.weight.medium },
   cashBold: { fontSize: typography.size.lg, fontWeight: typography.weight.bold, color: colors.text },
   divider: { height: 1, backgroundColor: colors.border, marginVertical: spacing.sm },
@@ -191,8 +192,6 @@ const styles = StyleSheet.create({
   historyTitle: { fontSize: typography.size.md, fontWeight: typography.weight.semibold, color: colors.text },
   historyMeta: { fontSize: typography.size.xs, color: colors.textMuted, marginTop: 2 },
   historyAmount: { fontSize: typography.size.md, fontWeight: typography.weight.bold, color: colors.success },
-  settlementRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: spacing.sm, gap: spacing.md },
-  settlementBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
 });
 
 export default EarningsScreen;

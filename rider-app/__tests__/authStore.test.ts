@@ -1,9 +1,10 @@
 // Rider sign-in / sign-out: tokens go to secure storage (never the persisted
 // blob), a system-ended session says why, and sign-out goes off duty first and
-// leaves nothing behind (queue, socket, tokens).
+// leaves nothing behind (socket, tokens, task lists) — except deliveries that
+// were not sent yet: those stay on the phone for the same rider.
 const mockAuthService = { login: jest.fn(), getProfile: jest.fn(), logout: jest.fn(async () => undefined) };
 jest.mock('../src/services/auth.service', () => ({ __esModule: true, get default() { return mockAuthService; } }));
-const mockSocket = { disconnect: jest.fn() };
+const mockSocket = { disconnect: jest.fn(), tokenRefreshed: jest.fn() };
 jest.mock('../src/services/socket.service', () => ({ __esModule: true, get default() { return mockSocket; } }));
 const mockTokens = { storeTokens: jest.fn(async () => undefined), clearTokens: jest.fn(async () => undefined), getStoredToken: jest.fn() };
 jest.mock('../src/lib/secureTokens', () => ({
@@ -12,8 +13,9 @@ jest.mock('../src/lib/secureTokens', () => ({
   getStoredToken: () => mockTokens.getStoredToken(),
 }));
 jest.mock('../src/lib/sessionEvents', () => ({ registerSessionHandlers: jest.fn() }));
-const mockQueue = { clearQueue: jest.fn(async () => undefined) };
-jest.mock('../src/utils/offlineQueue', () => ({ get offlineQueue() { return mockQueue; } }));
+const mockResetTasks = jest.fn();
+jest.mock('../src/store/taskStore', () => ({ useTaskStore: { getState: () => ({ reset: mockResetTasks }) } }));
+jest.mock('../src/utils/offlineQueue', () => ({ offlineQueue: { configure: jest.fn() } }));
 jest.mock('../src/services/api', () => ({ getApiErrorMessage: (e: { message?: string }, f?: string) => e?.message || f }));
 const mockDuty = { isOnDuty: false, goOffDuty: jest.fn(async () => undefined), teardown: jest.fn(async () => undefined) };
 jest.mock('../src/store/dutyStore', () => ({ useDutyStore: { getState: () => mockDuty } }));
@@ -25,6 +27,8 @@ const handlers = (jest.requireMock('../src/lib/sessionEvents').registerSessionHa
   onClear: () => void;
   onTokenUpdate: (t: string) => void;
 };
+
+const owner = ((jest.requireMock('../src/utils/offlineQueue').offlineQueue.configure as jest.Mock).mock.calls[0][0] as { owner: () => string | null }).owner;
 
 const store = () => useAuthStore.getState();
 const rider = { id: 'r1', name: 'Ali' };
@@ -61,13 +65,15 @@ it('a failing profile refresh keeps the rider as is', async () => {
   expect(store().rider).toEqual(rider);
 });
 
-it('sign-out goes off duty first, tells the server and clears everything local', async () => {
+it('sign-out goes off duty first, tells the server and clears the session — unsent entries keep their owner', async () => {
   mockDuty.isOnDuty = true;
   useAuthStore.setState({ rider: rider as never, token: 't', isAuthenticated: true });
+  expect(owner()).toBe('r1');
   await store().logout();
+  expect(owner()).toBeNull();
   expect(mockDuty.goOffDuty).toHaveBeenCalledWith({ silent: true });
   expect(mockAuthService.logout).toHaveBeenCalled();
-  expect(mockQueue.clearQueue).toHaveBeenCalled();
+  expect(mockResetTasks).toHaveBeenCalled();
   expect(mockSocket.disconnect).toHaveBeenCalled();
   expect(mockTokens.clearTokens).toHaveBeenCalled();
   expect(store()).toMatchObject({ rider: null, token: null, isAuthenticated: false, sessionEndReason: null });
@@ -93,6 +99,7 @@ it('app start: signed in only when secure storage has a token', async () => {
 it('session events from the API layer reach the store', () => {
   handlers.onTokenUpdate('fresh');
   expect(store()).toMatchObject({ token: 'fresh', isAuthenticated: true });
+  expect(mockSocket.tokenRefreshed).toHaveBeenCalled(); // the live connection takes it over
   handlers.onClear();
   expect(store().isAuthenticated).toBe(false);
 });

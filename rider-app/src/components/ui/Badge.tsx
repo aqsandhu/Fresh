@@ -30,6 +30,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.pill,
@@ -40,6 +41,7 @@ const styles = StyleSheet.create({
   },
   icon: { marginRight: 4 },
   text: {
+    flexShrink: 1,
     fontWeight: typography.weight.semibold,
     letterSpacing: 0.2,
   },

@@ -6,6 +6,8 @@ import { query, withTransaction } from '../../config/database';
 import { asyncHandler } from '../../middleware';
 import { successResponse, notFoundResponse, errorResponse } from '../../utils/response';
 import { isValidOrderTransition } from '../../utils/orderStatus';
+import { setStatusContext } from '../../utils/orderStatusContext';
+import { hasOrderStatusHistory } from '../../config/controlsSchema';
 import { deductOcpStockOnDelivery } from '../../utils/ocpStock';
 import { commitOrderSaleOnDelivery } from '../../utils/systemStock';
 import { emitOrderUpdate, emitToUser, emitRiderEventToAdmins } from '../../config/socket';
@@ -13,7 +15,7 @@ import { hasAttaCashColumns } from '../../config/riderSchema';
 import { pushToCustomers } from '../../utils/customerNotify';
 import { syncRiderAvailability } from '../../utils/riderAvailability';
 import logger from '../../utils/logger';
-import { resolveRiderId, httpError, notifyAttaCustomer, failTask, announceTaskFailure, notifyArrival } from './shared';
+import { resolveRiderId, httpError, notifyAttaCustomer, failTask, announceTaskFailure, notifyArrival, finishedByThisRider, closedTaskMessage } from './shared';
 
 /**
  * Confirm pickup
@@ -35,6 +37,7 @@ export const confirmPickup = asyncHandler(async (req: Request, res: Response) =>
   if (!riderId) return notFoundResponse(res, 'Rider not found');
 
   let attaEvent: { userId: string; id: string; request_number: string; status: 'picked_up' | 'out_for_delivery' } | null = null;
+  let alreadyDone = false;
 
   try {
     await withTransaction(async (client) => {
@@ -45,9 +48,16 @@ export const confirmPickup = asyncHandler(async (req: Request, res: Response) =>
       if (taskResult.rows.length === 0) throw httpError('Task not found', 404);
       const task = taskResult.rows[0];
 
-      if (!['assigned', 'in_progress'].includes(task.status)) {
-        throw httpError(`Task is already ${task.status}`, 409);
+      // The phone sends again when the answer was lost on the way: a pickup of
+      // a task this rider already delivered is old news, not a refusal.
+      if (await finishedByThisRider(client, task, riderId, req.user!.id)) {
+        alreadyDone = true;
+        return;
       }
+      if (!['assigned', 'in_progress'].includes(task.status)) {
+        throw httpError(closedTaskMessage(task.status), 409);
+      }
+      const repeat = task.status === 'in_progress';
 
       await client.query(
         `UPDATE rider_tasks
@@ -70,6 +80,7 @@ export const confirmPickup = asyncHandler(async (req: Request, res: Response) =>
           if (!isValidOrderTransition(order.status, 'out_for_delivery')) {
             throw httpError(`Order is ${order.status} and cannot be picked up`, 409);
           }
+          if (await hasOrderStatusHistory()) await setStatusContext(client, { actorId: req.user!.id, actorRole: 'rider' });
           await client.query(
             `UPDATE orders
              SET status = 'out_for_delivery',
@@ -102,8 +113,10 @@ export const confirmPickup = asyncHandler(async (req: Request, res: Response) =>
           throw httpError(`Atta request is ${cur.rows[0]?.status ?? 'missing'} and cannot be ${delivery ? 'collected from the mill' : 'picked up'} now`, 409);
         }
         const r = upd.rows[0];
-        attaEvent = { userId: r.user_id, id: r.id, request_number: r.request_number, status: delivery ? 'out_for_delivery' : 'picked_up' };
+        // Tell the customer once: a second send of the same pickup is silent.
+        if (!repeat) attaEvent = { userId: r.user_id, id: r.id, request_number: r.request_number, status: delivery ? 'out_for_delivery' : 'picked_up' };
       }
+      alreadyDone = repeat;
     });
   } catch (errCaught: unknown) {
     const err = asCaughtError(errCaught);
@@ -116,7 +129,7 @@ export const confirmPickup = asyncHandler(async (req: Request, res: Response) =>
     notifyAttaCustomer(ev.userId, ev, ev.status);
   }
 
-  successResponse(res, null, 'Pickup confirmed successfully');
+  successResponse(res, alreadyDone ? { alreadyDone: true } : null, alreadyDone ? 'Pickup was already recorded' : 'Pickup confirmed successfully');
 });
 
 // ── Arrived (privacy-protected "I'm at your door") ───────────────────────────
@@ -210,6 +223,7 @@ export const confirmDelivery = asyncHandler(async (req: Request, res: Response) 
   const attaCashReady = await hasAttaCashColumns();
   let deliveredOrder: { id: string; order_number: string; user_id: string | null } | null = null;
   let attaEvent: { userId: string; id: string; request_number: string; status: 'at_mill' | 'delivered' } | null = null;
+  let alreadyDone = false;
 
   try {
     await withTransaction(async (client) => {
@@ -220,8 +234,15 @@ export const confirmDelivery = asyncHandler(async (req: Request, res: Response) 
       if (taskResult.rows.length === 0) throw httpError('Task not found', 404);
       const task = taskResult.rows[0];
 
+      // Sent twice (weak signal: the first answer never reached the phone).
+      // His own finished delivery is confirmed again — nothing below runs, so
+      // the cash, the stock and his delivery count are booked once.
+      if (await finishedByThisRider(client, task, riderId, req.user!.id)) {
+        alreadyDone = true;
+        return;
+      }
       if (!['assigned', 'in_progress'].includes(task.status)) {
-        throw httpError(`Task is already ${task.status}`, 409);
+        throw httpError(closedTaskMessage(task.status), 409);
       }
 
       if (task.order_id) {
@@ -243,6 +264,7 @@ export const confirmDelivery = asyncHandler(async (req: Request, res: Response) 
           if (!isValidOrderTransition(order.status, 'delivered')) {
             throw httpError(`Order is ${order.status} and cannot be delivered`, 409);
           }
+          if (await hasOrderStatusHistory()) await setStatusContext(client, { actorId: req.user!.id, actorRole: 'rider' });
           await client.query(
             `UPDATE orders
              SET status = 'delivered', delivered_at = COALESCE(delivered_at, NOW()),
@@ -328,9 +350,11 @@ export const confirmDelivery = asyncHandler(async (req: Request, res: Response) 
         `UPDATE rider_tasks
          SET status = 'completed', completed_at = COALESCE(completed_at, NOW()),
              started_at = COALESCE(started_at, NOW()),
-             notes = COALESCE($1, notes), updated_at = NOW()
+             notes = COALESCE($1, notes), updated_by = $3, updated_at = NOW()
          WHERE id = $2`,
-        [notes, id]
+        // updated_by = the rider himself: how finishedByThisRider() tells his
+        // delivery from a task the office closed.
+        [notes, id, req.user!.id]
       );
 
       // Busy while other tasks remain; never flips an off-duty rider back on.
@@ -369,7 +393,7 @@ export const confirmDelivery = asyncHandler(async (req: Request, res: Response) 
     emitRiderEventToAdmins(riderId, 'rider:task_completed', { taskId: id, attaRequestId: ev.id, orderNumber: ev.request_number, riderId });
   }
 
-  successResponse(res, null, 'Delivery confirmed successfully');
+  successResponse(res, alreadyDone ? { alreadyDone: true } : null, alreadyDone ? 'Delivery was already recorded' : 'Delivery confirmed successfully');
 });
 
 // ── Fail / report a problem ─────────────────────────────────────────────────
@@ -391,7 +415,8 @@ export const updateTaskStatus = asyncHandler(async (req: Request, res: Response)
 
   try {
     const reason = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : null;
-    const { task } = await failTask(riderId, req.params.id, reason);
+    const { task, alreadyDone } = await failTask(riderId, req.params.id, reason);
+    if (alreadyDone) return successResponse(res, { ...task, alreadyDone: true }, 'This problem was already reported');
     await announceTaskFailure(riderId, task, reason);
     logger.warn('Rider task failed', { taskId: req.params.id, riderId });
     successResponse(res, task, 'Task marked as failed');
@@ -415,7 +440,8 @@ export const cancelTaskByRider = asyncHandler(async (req: Request, res: Response
   if (!riderId) return notFoundResponse(res, 'Rider not found');
 
   try {
-    const { task } = await failTask(riderId, req.params.id, reason);
+    const { task, alreadyDone } = await failTask(riderId, req.params.id, reason);
+    if (alreadyDone) return successResponse(res, { ...task, alreadyDone: true }, 'This problem was already reported');
     await announceTaskFailure(riderId, task, reason);
     logger.warn('Rider reported a problem', { taskId: req.params.id, riderId, reason });
     successResponse(res, task, 'Problem reported to the admin');

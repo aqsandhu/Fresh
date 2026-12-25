@@ -35,6 +35,8 @@ const REPLAY: Record<string, Handler> = {
   'POST /api/admin/stock/convert': stock.convertQuality,
   'POST /api/admin/stock/count': stock.countStock,
   'POST /api/admin/complaints/:id/refund': refundComplaint,
+  'PUT /api/admin/orders/:id/status': orders.updateOrderStatus,
+  'POST /api/admin/orders/:id/goods-due': orders.closeOrderGoodsDue,
   'POST /api/admin/whatsapp-orders': orders.createWhatsappOrder,
   'POST /api/finance/expenses': createExpense,
   'POST /api/finance/rider-payment': createRiderPayment,
@@ -68,6 +70,8 @@ function summarise(kind: string, payload: any): string {
   if (b.category) bits.push(String(b.category));
   if (b.new_basic_salary != null) bits.push(`new salary Rs. ${b.new_basic_salary}`);
   if (b.discount_amount != null) bits.push(`discount Rs. ${b.discount_amount}`);
+  if (b.status) bits.push(`change to ${String(b.status).replace(/_/g, ' ')}`);
+  if (b.reason_code) bits.push(String(b.reason_code).replace(/_/g, ' '));
   const why = b.note || b.reason || b.comment;
   if (why) bits.push(`"${String(why).slice(0, 120)}"`);
   if (payload?.file?.url) bits.push('photo attached');

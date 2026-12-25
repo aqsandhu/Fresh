@@ -39,8 +39,15 @@ const dutyTeardown = async () => {
   await useDutyStore.getState().teardown();
 };
 
+// The next rider on this phone must not see this one's task lists.
+const clearTaskLists = () => {
+  const { useTaskStore } = require('./taskStore') as typeof import('./taskStore');
+  useTaskStore.getState().reset();
+};
+
+// Unsent deliveries are NOT cleared: they stay on the phone under this rider's
+// id and are sent when he signs in again (utils/offlineQueue.ts).
 const clearLocalSession = (set: (partial: Partial<AuthState>) => void, reason: string | null) => {
-  offlineQueue.clearQueue().catch(() => {});
   socketService.disconnect();
   clearTokens().catch(() => {});
   dutyTeardown().catch(() => {});
@@ -52,6 +59,7 @@ const clearLocalSession = (set: (partial: Partial<AuthState>) => void, reason: s
     error: null,
     sessionEndReason: reason,
   });
+  clearTaskLists();
 };
 
 export const useAuthStore = create<AuthState>()(
@@ -139,7 +147,17 @@ export const useAuthStore = create<AuthState>()(
   )
 );
 
+offlineQueue.configure({
+  owner: () => {
+    const { isAuthenticated, rider } = useAuthStore.getState();
+    return isAuthenticated ? rider?.id ?? null : null;
+  },
+});
+
 registerSessionHandlers({
   onClear: () => useAuthStore.getState().endSession(null),
-  onTokenUpdate: (token) => useAuthStore.setState({ token, isAuthenticated: true }),
+  onTokenUpdate: (token) => {
+    useAuthStore.setState({ token, isAuthenticated: true });
+    socketService.tokenRefreshed();
+  },
 });

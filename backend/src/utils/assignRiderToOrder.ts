@@ -10,6 +10,8 @@ import { withTransaction } from '../config/database';
 import { emitOrderUpdate, emitToUser } from '../config/socket';
 import logger from './logger';
 import { isValidOrderTransition } from './orderStatus';
+import { setStatusContext } from './orderStatusContext';
+import { hasOrderStatusHistory } from '../config/controlsSchema';
 import { cancelActiveRiderTasks, notifyRiderTasksCancelled, pushNewAssignment } from './riderTaskEvents';
 import { pushToCustomers } from './customerNotify';
 import { syncRiderAvailability } from './riderAvailability';
@@ -19,12 +21,16 @@ import { hasRiderUrgentChargeColumn } from '../config/riderSchema';
 export interface AssignRiderResult {
   order: any;
   rider: { id: string; name: string };
+  /** Status before the assignment. */
+  previousStatus: string;
 }
 
 export async function assignRiderToOrder(
   orderId: string,
   riderId: string,
-  assignedBy?: string
+  assignedBy?: string,
+  /** fromAnyStep: the office may send an order out without clicking the steps before. */
+  opts: { fromAnyStep?: boolean; reason?: string | null } = {}
 ): Promise<AssignRiderResult> {
   const [urgentReady, urgentRateReady] = await Promise.all([
     hasUrgentDeliveryColumns(),
@@ -64,7 +70,7 @@ export async function assignRiderToOrder(
     if (rider.city_id && order.city_id && rider.city_id !== order.city_id) {
       throw Object.assign(new Error('Rider belongs to a different service city'), { http: 400 });
     }
-    if (order.status !== 'out_for_delivery' && !isValidOrderTransition(order.status, 'out_for_delivery')) {
+    if (order.status !== 'out_for_delivery' && !opts.fromAnyStep && !isValidOrderTransition(order.status, 'out_for_delivery')) {
       throw Object.assign(new Error('Order must be ready for pickup before assigning a rider'), { http: 400 });
     }
 
@@ -102,12 +108,18 @@ export async function assignRiderToOrder(
       }
     }
 
+    if (await hasOrderStatusHistory()) {
+      await setStatusContext(client, { actorId: assignedBy ?? null, actorRole: assignedBy ? 'office' : 'ocp', reason: opts.reason });
+    }
     const upd = await client.query(
       `UPDATE orders
           SET rider_id = $1,
               assigned_at = NOW(),
               rider_delivery_charge = $3,
               status = 'out_for_delivery',
+              confirmed_at = COALESCE(confirmed_at, NOW()),
+              preparing_at = COALESCE(preparing_at, NOW()),
+              ready_at = COALESCE(ready_at, NOW()),
               out_for_delivery_at = COALESCE(out_for_delivery_at, NOW()),
               updated_at = NOW()
         WHERE id = $2
@@ -128,7 +140,7 @@ export async function assignRiderToOrder(
       [riderId, orderId]
     );
     await syncRiderAvailability(riderId, client);
-    return { order: upd.rows[0], rider, displaced, taskId: task.rows[0]?.id as string | undefined };
+    return { order: upd.rows[0], previousStatus: order.status as string, rider, displaced, taskId: task.rows[0]?.id as string | undefined };
   });
 
   if (!assignment?.order) throw Object.assign(new Error('Order not found'), { http: 404 });
@@ -174,5 +186,5 @@ export async function assignRiderToOrder(
     'Reassigned to another rider'
   );
 
-  return { order: updated, rider: { id: rider.id, name: rider.full_name } };
+  return { order: updated, rider: { id: rider.id, name: rider.full_name }, previousStatus: assignment.previousStatus };
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, ViewStyle, StyleProp } from 'react-native';
+import { View, Text, StyleSheet, ViewStyle, StyleProp, useWindowDimensions } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors, radius, spacing, typography, toneColors, Tone } from '../../theme';
 
@@ -13,13 +13,15 @@ interface StatTileProps {
   emphasis?: boolean;
 }
 
+/** Put tiles in a row with `flexWrap: 'wrap'`: with big fonts or on a narrow phone they go below each other. */
 const StatTile: React.FC<StatTileProps> = ({ label, value, icon, tone = 'neutral', hint, style, emphasis }) => {
   const { fg, bg } = toneColors[tone];
+  const { width, fontScale } = useWindowDimensions();
   return (
-    <View style={[styles.tile, emphasis && { backgroundColor: bg, borderColor: `${fg}33` }, style]}>
+    <View style={[styles.tile, { minWidth: Math.min(MIN_WIDTH * fontScale, width - 64) }, emphasis && { backgroundColor: bg, borderColor: `${fg}33` }, style]}>
       <View style={styles.head}>
         {icon ? <MaterialCommunityIcons name={icon} size={16} color={fg} /> : null}
-        <Text style={[styles.label, icon ? { marginLeft: 4 } : null]} numberOfLines={1}>
+        <Text style={[styles.label, icon ? { marginLeft: 4 } : null]} numberOfLines={2}>
           {label}
         </Text>
       </View>
@@ -31,15 +33,19 @@ const StatTile: React.FC<StatTileProps> = ({ label, value, icon, tone = 'neutral
   );
 };
 
+/** Fits "Rs. 125,450" at the normal font size. */
+const MIN_WIDTH = 130;
+
 const styles = StyleSheet.create({
   tile: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     padding: spacing.md,
-    minWidth: 100,
   },
   head: {
     flexDirection: 'row',
@@ -47,11 +53,9 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   label: {
-    fontSize: typography.size.xs,
+    fontSize: typography.size.sm,
     fontWeight: typography.weight.semibold,
     color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
     flexShrink: 1,
   },
   value: {

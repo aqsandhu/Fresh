@@ -46,6 +46,12 @@ export function navigateToChat(orderId: string, orderNumber?: string) {
   return true;
 }
 
+export function navigateToLocationSetup() {
+  if (!navigationRef.isReady()) return false;
+  navigationRef.navigate('LocationSetup');
+  return true;
+}
+
 export function navigateToTab(tab: keyof MainTabParamList) {
   if (!navigationRef.isReady()) return false;
   navigationRef.navigate('MainTabs', { screen: tab });

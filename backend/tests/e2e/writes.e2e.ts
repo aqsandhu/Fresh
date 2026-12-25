@@ -456,7 +456,7 @@ suite('real database — write flows', () => {
 
     it('cash received at the office marks the order paid and delivered — once', async () => {
       const orderId = await placeOrder(1);
-      expect((await api('PUT', `/admin/orders/${orderId}/payment-received`, owner, { password: 'Admin12345', otp: OTP }, H)).status).toBe(200);
+      expect((await api('PUT', `/admin/orders/${orderId}/payment-received`, owner, { reason_code: 'picked_up_at_shop' }, H)).status).toBe(200);
       const row = (await db.query(`select payment_status, status, paid_amount::float as paid, total_amount::float as total from orders where id = $1`, [orderId])).rows[0];
       expect(row).toMatchObject({ payment_status: 'completed', status: 'delivered' });
       expect(row.paid).toBe(row.total);

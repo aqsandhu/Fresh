@@ -177,7 +177,9 @@ export const updateOrderItemWeight = asyncHandler(async (req: Request, res: Resp
       // customer who receives the goods is the real-world check on the weight.
       // Persisted (bell) + realtime, so they see it even if offline at the time.
       const dirWord = newTotal > prevTotal ? 'barh kar' : newTotal < prevTotal ? 'kam ho kar' : 'update ho kar';
-      await client.query(
+      // A restaurant order has no customer account to write to; the insert
+      // failed on it and the whole weigh-in was refused (B5).
+      if (order.user_id) await client.query(
         `INSERT INTO notifications (user_id, type, title, message, order_id)
          VALUES ($1, 'order_amount_updated', $2, $3, $4)`,
         [
@@ -206,7 +208,7 @@ export const updateOrderItemWeight = asyncHandler(async (req: Request, res: Resp
     totalAmount: parseFloat(updatedOrder.total_amount),
     message: 'Order amount updated after weighing',
   });
-  emitToUser(updatedOrder.user_id, 'order:amount_updated', {
+  if (updatedOrder.user_id) emitToUser(updatedOrder.user_id, 'order:amount_updated', {
     orderId: id,
     totalAmount: parseFloat(updatedOrder.total_amount),
     message: 'Your order amount was updated after weighing the items.',

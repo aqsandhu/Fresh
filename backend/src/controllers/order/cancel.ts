@@ -9,6 +9,8 @@ import {
   ConflictError,
 } from '../../middleware';
 import { successResponse, errorResponse } from '../../utils/response';
+import { setStatusContext } from '../../utils/orderStatusContext';
+import { hasOrderStatusHistory } from '../../config/controlsSchema';
 import { restoreOrderInventory } from '../../utils/orderStatus';
 import { cancelActiveRiderTasks, notifyRiderTasksCancelled, CancelledRiderTask } from '../../utils/riderTaskEvents';
 import { emitOrderUpdate, emitOrderEventToAdmins } from '../../config/socket';
@@ -65,6 +67,9 @@ export const cancelOrder = asyncHandler(async (req: Request, res: Response) => {
       );
     }
 
+    if (await hasOrderStatusHistory()) {
+      await setStatusContext(client, { actorId: req.user!.id, actorRole: 'customer', reason });
+    }
     // Update order status
     await client.query(
       `UPDATE orders 

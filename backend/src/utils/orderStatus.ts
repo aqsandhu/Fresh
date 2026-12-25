@@ -14,7 +14,7 @@ import { PoolClient } from 'pg';
 import { stockUnitsNeeded, qualityStockColumn } from './unitPricing';
 import { hasQualityCatalogColumns } from '../config/productSchema';
 import { hasCatalogV2Columns } from '../config/catalogV2Schema';
-import { releaseProductReservation } from './systemStock';
+import { releaseProductReservation, undoWeighInStock } from './systemStock';
 import { releaseTimeSlot } from './timeSlots';
 import { hasCouponsTable } from './coupons';
 import { hasUserCouponsTable } from './autoCoupons';
@@ -36,6 +36,28 @@ export const ORDER_STATUS_TRANSITIONS: Record<string, string[]> = {
   cancelled: [],
   refunded: [],
 };
+
+/**
+ * Where the OFFICE may move an order directly (his rule, 25 Dec 2026: one list,
+ * no step-by-step clicking). Steps may be skipped and a wrong step corrected;
+ * what a move does to stock, cash, rider and customer never is — see
+ * utils/orderStatusChange.ts, the only caller. Webhooks, the rider app and
+ * collection points keep the strict map above.
+ */
+export const OFFICE_ORDER_MOVES: Record<string, string[]> = {
+  pending: ['confirmed', 'preparing', 'ready_for_pickup', 'out_for_delivery', 'delivered', 'cancelled'],
+  confirmed: ['preparing', 'ready_for_pickup', 'out_for_delivery', 'delivered', 'cancelled'],
+  preparing: ['ready_for_pickup', 'out_for_delivery', 'delivered', 'confirmed', 'cancelled'],
+  ready_for_pickup: ['out_for_delivery', 'delivered', 'preparing', 'confirmed', 'cancelled'],
+  out_for_delivery: ['delivered', 'ready_for_pickup', 'cancelled'],
+  delivered: ['ready_for_pickup'],
+  cancelled: [],
+  refunded: [],
+};
+
+export function isOfficeMoveAllowed(from: string, to: string): boolean {
+  return OFFICE_ORDER_MOVES[from]?.includes(to) ?? false;
+}
 
 export function isValidOrderTransition(from: string, to: string): boolean {
   if (from === to) return true;
@@ -96,10 +118,22 @@ export async function restoreCouponUsage(
  * and only when the previous status was not already `cancelled` (the caller
  * holds the row lock that guarantees that check is race-free).
  */
-export async function restoreOrderInventory(
-  client: PoolClient,
-  order: { id: string; time_slot_id?: string | null; stock_reserved?: boolean; requested_delivery_date?: string | Date | null }
-): Promise<void> {
+export async function restoreOrderInventory(client: PoolClient, order: RestorableOrder): Promise<void> {
+  await releaseOrderSeat(client, order);
+  await releaseOrderStock(client, order);
+  // Hand back any coupon the order consumed (no-op when coupon tables absent).
+  await restoreCouponUsage(client, order);
+}
+
+export interface RestorableOrder {
+  id: string;
+  time_slot_id?: string | null;
+  stock_reserved?: boolean;
+  requested_delivery_date?: string | Date | null;
+}
+
+/** Give the delivery-slot seat back. */
+export async function releaseOrderSeat(client: PoolClient, order: RestorableOrder): Promise<void> {
   if (order.time_slot_id) {
     // Release both the legacy global counter and the per-(slot, date) seat.
     await client.query(
@@ -114,7 +148,10 @@ export async function restoreOrderInventory(
     }
     await releaseTimeSlot(client, { slotId: order.time_slot_id, deliveryDate });
   }
+}
 
+/** Put the order's goods back on the books (they are, or never left, the shelf). */
+export async function releaseOrderStock(client: PoolClient, order: { id: string }): Promise<void> {
   const qualityReady = await hasQualityCatalogColumns();
   const catalogV2Ready = await hasCatalogV2Columns();
 
@@ -171,6 +208,8 @@ export async function restoreOrderInventory(
     );
   }
 
-  // Hand back any coupon the order consumed (no-op when coupon tables absent).
-  await restoreCouponUsage(client, order);
+  // Weighed lines: the weigh-in already moved (packed − ordered) weight in or
+  // out of stock for good. The goods are back, so that is undone too — before
+  // this, cancelling a weighed order left the shelf count wrong for ever (B4).
+  if (reserved) await undoWeighInStock(client, order.id);
 }

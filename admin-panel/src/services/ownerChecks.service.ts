@@ -14,6 +14,8 @@ export interface ReconciliationSummary {
   integrity?: { rule?: string; breakingRows: number }[];
   refunds?: { total?: number; count?: number };
   waste?: { qty?: number; count?: number };
+  goodsNotBack?: SummaryRow[];
+  riderCash?: { differences?: SummaryRow[]; mismatches?: SummaryRow[] };
   cashByAdmin?: { adminId?: string; adminName?: string; riderCash?: number; ocpCash?: number; officeCash?: number; total?: number }[];
 }
 

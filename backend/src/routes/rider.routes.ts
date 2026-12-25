@@ -36,6 +36,13 @@ router.post(
   validate(authSchemas.riderForgotStart),
   authController.riderForgotPasswordStart
 );
+// No codes yet? The rider asks the office; the panel shows it on the rider.
+router.post(
+  '/forgot-password/request',
+  otpRateLimiter,
+  validate(authSchemas.riderForgotStart),
+  authController.riderForgotPasswordRequest
+);
 router.post(
   '/forgot-password/reset',
   authRateLimiter,
@@ -74,6 +81,9 @@ router.post('/tasks/:id/arrived', riderController.markArrived);
 // Proof-of-delivery photo (multipart field: delivery_proof; body stage=pickup|delivery).
 router.post('/tasks/:id/proof', uploadDeliveryProof, riderController.uploadProofOfDelivery);
 
+// An entry saved on the phone that the server refused — the office is told.
+router.post('/sync-issues', validate(riderSchemas.syncIssue), riderController.reportSyncIssue);
+
 // Call request (privacy protected)
 router.post(
   '/call-request',
@@ -104,6 +114,10 @@ router.get('/stats', riderController.getMyStats);
 
 // Cash handed over to the company + customer reviews about this rider
 router.get('/cash-settlements', riderController.getMyCashSettlements);
+// "I handed in this much" — waits until the office has counted it.
+router.get('/cash-hand-ins', riderController.getMyCash);
+router.post('/cash-hand-ins', riderController.createCashHandIn);
+router.post('/cash-hand-ins/:id/cancel', riderController.cancelCashHandIn);
 router.get('/reviews', riderController.getMyReviews);
 
 export default router;

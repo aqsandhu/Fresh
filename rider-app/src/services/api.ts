@@ -128,8 +128,8 @@ class ApiService {
     return response.data;
   }
 
-  async post<T>(url: string, data?: unknown): Promise<T> {
-    const response = await this.client.post(url, data);
+  async post<T>(url: string, data?: unknown, options?: { timeout?: number }): Promise<T> {
+    const response = await this.client.post(url, data, options);
     return response.data;
   }
 

@@ -116,6 +116,8 @@ describe('edit rights include reading the same data (G12)', () => {
     ['/categories', 'products.update'],          // ...and filters by category
     ['/categories', 'products.view'],
     ['/riders', 'riders.manage'],
+    ['/riders/cash-hand-ins', 'finance.rider_cash.receive'], // who receives cash sees what waits
+    ['/riders/abc/cash-hand-ins', 'finance.rider_cash.receive'],
     ['/delivery-zones', 'settings.delivery_zones.manage'],
     ['/settings', 'settings.delivery.update'],
     ['/settings/delivery', 'settings.delivery.update'],
@@ -135,6 +137,9 @@ describe('edit rights include reading the same data (G12)', () => {
     expect(run('PUT', '/products/abc', ['products.view'])).toBeInstanceOf(ForbiddenError);
     expect(run('POST', '/categories', ['products.update'])).toBeInstanceOf(ForbiddenError);
     expect(run('PUT', '/riders/abc', ['riders.view'])).toBeInstanceOf(ForbiddenError);
+    expect(run('POST', '/riders/abc/cash-hand-ins/def/reject', ['riders.manage'])).toBeInstanceOf(ForbiddenError);
+    expect(run('POST', '/riders/abc/cash-settlements/receive', ['riders.manage'])).toBeInstanceOf(ForbiddenError);
+    expect(run('POST', '/riders/abc/cash-hand-ins/def/reject', ['finance.rider_cash.receive'])).toBeUndefined();
     expect(run('PUT', '/settings/delivery', ['settings.delivery.view'])).toBeInstanceOf(ForbiddenError);
   });
 });

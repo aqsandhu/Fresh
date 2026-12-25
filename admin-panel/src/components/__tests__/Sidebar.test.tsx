@@ -8,6 +8,9 @@ import { ROUTER_FUTURE } from '@/lib/routerFuture';
 const mockLogout = jest.fn();
 const mockUseAuthContext = jest.fn();
 
+const mockCounts: { data?: Record<string, number> } = {};
+jest.mock('@/hooks/useBadgeCounts', () => ({ useBadgeCounts: () => mockCounts }));
+
 jest.mock('@/context/AuthContext', () => ({
   useAuthContext: () => mockUseAuthContext(),
 }));
@@ -74,6 +77,14 @@ describe('Sidebar', () => {
   it('renders sidebar with correct branding', () => {
     renderSidebar();
     expect(screen.getByText('Admin Panel · Pakistan')).toBeInTheDocument();
+  });
+
+  it('the Riders badge counts applications and cash hand-ins together', () => {
+    mockCounts.data = { riderApplications: 2, riderCashHandIns: 1, approvals: 0 };
+    renderSidebar();
+    expect(screen.getByRole('link', { name: /Riders/ })).toHaveTextContent('3');
+    expect(screen.getByRole('link', { name: /Approvals/ })).not.toHaveTextContent('0');
+    mockCounts.data = undefined;
   });
 
   it('renders all navigation items', () => {

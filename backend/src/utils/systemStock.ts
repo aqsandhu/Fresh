@@ -239,3 +239,88 @@ export async function commitOrderSaleOnDelivery(client: PoolClient, orderId: str
     await commitProductSale(client, { productId: it.product_id, quality: it.quality, need, orderId });
   }
 }
+
+/** Net ledger movement of one order per product + quality, for one reason. */
+async function orderLedger(client: PoolClient, orderId: string, reason: 'sale' | 'adjust') {
+  const r = await client.query(
+    `SELECT product_id, quality, SUM(delta) AS net
+       FROM stock_movements WHERE ref_order_id = $1 AND reason = $2
+      GROUP BY product_id, quality HAVING SUM(delta) <> 0`,
+    [orderId, reason]
+  );
+  return (r.rows as Array<{ product_id: string; quality: string; net: string }>).map((x) => ({
+    productId: x.product_id, quality: x.quality, net: round3(parseFloat(x.net) || 0),
+  }));
+}
+
+/** on_hand += units (negative takes away, floored at 0) with its ledger row. */
+async function bookOnHand(
+  client: PoolClient,
+  m: { productId: string; quality: string; units: number; reason: 'sale' | 'adjust'; orderId: string; note: string }
+): Promise<void> {
+  const col = qualityStockColumn(m.quality);
+  const next = `GREATEST(0, ${col} + $1::numeric)`;
+  const upd = await client.query(
+    `UPDATE products SET ${col} = ${next}${stockStatusSet(col, next)}, updated_at = NOW() WHERE id = $2 RETURNING id`,
+    [m.units, m.productId]
+  );
+  if ((upd.rowCount ?? 0) === 0) return;
+  await recordStockMovement(client, {
+    productId: m.productId, quality: m.quality, delta: m.units, reason: m.reason, refOrderId: m.orderId, note: m.note,
+  });
+}
+
+/** Reverse an order's weigh-in corrections (net zero afterwards, so twice is once). */
+export async function undoWeighInStock(client: PoolClient, orderId: string): Promise<void> {
+  for (const l of await orderLedger(client, orderId, 'adjust')) {
+    await bookOnHand(client, { productId: l.productId, quality: l.quality, units: -l.net, reason: 'adjust', orderId, note: 'weigh-in undone: order cancelled' });
+  }
+}
+
+/**
+ * "Delivered" was a mistake: put back exactly what the sale took and hold it
+ * for the order again. Returns false when the order never went through the
+ * reservation model (nothing booked as sale → nothing to undo).
+ */
+export async function undoOrderSale(client: PoolClient, orderId: string): Promise<boolean> {
+  const sold = await orderLedger(client, orderId, 'sale');
+  if (sold.length === 0) return false;
+  for (const l of sold) {
+    await bookOnHand(client, { productId: l.productId, quality: l.quality, units: -l.net, reason: 'sale', orderId, note: 'sale undone: marked delivered by mistake' });
+  }
+  const items = await client.query(`SELECT product_id, quantity, unit, quality FROM order_items WHERE order_id = $1 AND product_id IS NOT NULL`, [orderId]);
+  for (const it of items.rows) {
+    const need = stockUnitsNeeded(it.quantity, it.unit);
+    const col = reservedColumn(it.quality);
+    await client.query(`UPDATE products SET ${col} = ${col} + $1, updated_at = NOW() WHERE id = $2`, [need, it.product_id]);
+    await recordStockMovement(client, { productId: it.product_id, quality: it.quality, delta: 0, reason: 'reserve', refOrderId: orderId, note: `reserve ${need} again: delivery undone` });
+  }
+  await client.query(`UPDATE orders SET stock_reserved = TRUE WHERE id = $1`, [orderId]);
+  return true;
+}
+
+/** A cancelled order's goods never came back from the rider: write them off as waste. */
+export async function writeOffOrderGoods(
+  client: PoolClient,
+  o: { orderId: string; note: string; createdBy: string | null; approvedBy: string | null; approvedAt: string | null }
+): Promise<void> {
+  const flip = await client.query(`UPDATE orders SET stock_reserved = FALSE WHERE id = $1 AND stock_reserved = TRUE RETURNING id`, [o.orderId]);
+  if ((flip.rowCount ?? 0) === 0) return;
+  const items = await client.query(`SELECT product_id, quantity, unit, quality FROM order_items WHERE order_id = $1 AND product_id IS NOT NULL`, [o.orderId]);
+  for (const it of items.rows) {
+    const need = stockUnitsNeeded(it.quantity, it.unit);
+    const col = qualityStockColumn(it.quality);
+    const res = reservedColumn(it.quality);
+    const left = `GREATEST(0, p.${col} - $1::numeric)`;
+    const upd = await client.query(
+      `UPDATE products p SET ${res} = GREATEST(0, p.${res} - $1::numeric), ${col} = ${left}${stockStatusSet(col, left)}, updated_at = NOW()
+         FROM (SELECT id, ${col} AS on_hand FROM products WHERE id = $2 FOR UPDATE) before
+        WHERE p.id = before.id RETURNING before.on_hand - p.${col} AS taken`,
+      [need, it.product_id]
+    );
+    await recordStockMovement(client, {
+      productId: it.product_id, quality: it.quality, delta: -(parseFloat(upd.rows[0]?.taken) || 0), reason: 'waste',
+      refOrderId: o.orderId, note: o.note, createdBy: o.createdBy, approvedBy: o.approvedBy, approvedAt: o.approvedAt,
+    });
+  }
+}

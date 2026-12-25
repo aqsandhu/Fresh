@@ -14,14 +14,15 @@
 //   • An Atta Chakki delivery he completed: he collected atta paid_amount and
 //     owes all of it (atta carries no rider pay).
 //   • OCP orders: the cash goes to the collection point, not the company.
-// "Unsettled" = not yet linked to a rider_cash_settlements row — exactly the
-// lines the admin "Receive cash" action settles.
+// "Unsettled" = not closed by a rider_cash_settlements line yet. The office may
+// receive part of what is owed: a delivery then stays open with the rest of its
+// amount (utils/riderCash.ts — the same rule the "Receive cash" step uses).
 // ============================================================================
 
 import { query } from '../config/database';
-import { hasAttaCashColumns, hasRiderCashSettlementTables } from '../config/riderSchema';
-import { hasOrderCashReceivedColumn } from '../config/controlsSchema';
-
+import {
+  ATTA_DELIVERED_AT, ATTA_OWED, ORDER_DELIVERED_AT, ORDER_OWED, attaCashJoin, cashSqlFlags, orderCashJoin, riderHeldOrder,
+} from './riderCash';
 import { BUSINESS_TZ } from './businessTime';
 
 export { BUSINESS_TZ };
@@ -52,9 +53,11 @@ export interface RiderPaymentStats {
   unsettledEarned: number;
   /** cashInHand − unsettledEarned → what he must hand to the company. */
   paymentPending: number;
-  /** Unsettled lines (orders + atta) — what "Receive cash" will settle. */
+  /** Deliveries that still owe something (orders + atta). */
   pendingOrders: number;
   pendingAtta: number;
+  /** When the oldest of them was delivered — how long the rider has held the cash. */
+  oldestPendingAt: string | null;
 }
 
 export interface RiderStatsResult {
@@ -91,10 +94,7 @@ const PERIOD_SQL = (ts: string) => {
 const PERIODS = ['today', 'thisWeek', 'lastWeek', 'thisMonth', 'lastMonth'] as const;
 
 export async function computeRiderStats(riderId: string): Promise<RiderStatsResult> {
-  const [settlementsReady, attaCashReady] = await Promise.all([
-    hasRiderCashSettlementTables(),
-    hasAttaCashColumns(),
-  ]);
+  const flags = await cashSqlFlags();
 
   // ── Orders: per-period counts/earnings on delivered_at ──────────────────
   const oTs = 'COALESCE(o.delivered_at, o.updated_at)';
@@ -106,13 +106,8 @@ export async function computeRiderStats(riderId: string): Promise<RiderStatsResu
 
   // Cash the rider actually holds: direct COD he delivered, unless the office
   // marked "Payment received" itself (then the cash is with that admin).
-  const officeCashCol = await hasOrderCashReceivedColumn();
-  const directCod = `o.payment_method = 'cash_on_delivery' AND o.payment_status = 'completed' AND o.ocp_id IS NULL${
-    officeCashCol ? ' AND o.cash_received_by IS NULL' : ''
-  }`;
-  const unsettledOrder = settlementsReady
-    ? `NOT EXISTS (SELECT 1 FROM rider_cash_settlement_orders so WHERE so.order_id = o.id)`
-    : 'TRUE';
+  const directCod = riderHeldOrder(flags);
+  const open = `${directCod} AND NOT cash.closed`;
 
   const orderRes = await query(
     `SELECT
@@ -120,13 +115,12 @@ export async function computeRiderStats(riderId: string): Promise<RiderStatsResu
        COALESCE(SUM(o.rider_delivery_charge), 0) AS total_earned,
        COALESCE(SUM(o.rider_delivery_charge) FILTER (WHERE ${directCod}), 0) AS cod_earned,
        COALESCE(SUM(o.paid_amount) FILTER (WHERE ${directCod}), 0) AS order_collected,
-       COALESCE(SUM(o.paid_amount) FILTER (WHERE ${directCod} AND ${unsettledOrder}), 0) AS order_unsettled_cash,
-       COALESCE(SUM(o.rider_delivery_charge) FILTER (WHERE ${directCod} AND ${unsettledOrder}), 0) AS order_unsettled_earned,
-       COALESCE(SUM(GREATEST(o.paid_amount - COALESCE(o.rider_delivery_charge, 0), 0))
-         FILTER (WHERE ${directCod} AND ${unsettledOrder}), 0) AS order_unsettled_due,
-       COUNT(*) FILTER (WHERE ${directCod} AND ${unsettledOrder}
-                          AND o.paid_amount - COALESCE(o.rider_delivery_charge, 0) > 0) AS order_unsettled_count
-     FROM orders o
+       COALESCE(SUM(GREATEST(o.paid_amount - cash.given, 0)) FILTER (WHERE ${open}), 0) AS order_unsettled_cash,
+       COALESCE(SUM(o.rider_delivery_charge) FILTER (WHERE ${open}), 0) AS order_unsettled_earned,
+       COALESCE(SUM(${ORDER_OWED}) FILTER (WHERE ${directCod}), 0) AS order_unsettled_due,
+       COUNT(*) FILTER (WHERE ${directCod} AND ${ORDER_OWED} > 0) AS order_unsettled_count,
+       MIN(${ORDER_DELIVERED_AT}) FILTER (WHERE ${directCod} AND ${ORDER_OWED} > 0) AS order_unsettled_oldest
+     FROM orders o ${orderCashJoin(flags)}
     WHERE o.rider_id = $1 AND o.status = 'delivered' AND o.deleted_at IS NULL`,
     [riderId]
   );
@@ -147,28 +141,26 @@ export async function computeRiderStats(riderId: string): Promise<RiderStatsResu
   let attaCollected = 0;
   let attaUnsettled = 0;
   let attaUnsettledCount = 0;
-  if (attaCashReady) {
+  let attaOldest: string | null = null;
+  if (flags.atta) {
     const attaCash = await query(
       `SELECT COALESCE(SUM(ar.paid_amount), 0) AS collected,
-              COALESCE(SUM(ar.paid_amount) FILTER (
-                WHERE NOT EXISTS (SELECT 1 FROM rider_cash_settlement_atta sa WHERE sa.atta_request_id = ar.id)
-              ), 0) AS unsettled,
-              COUNT(*) FILTER (
-                WHERE ar.paid_amount > 0
-                  AND NOT EXISTS (SELECT 1 FROM rider_cash_settlement_atta sa WHERE sa.atta_request_id = ar.id)
-              ) AS unsettled_count
-         FROM atta_requests ar
+              COALESCE(SUM(${ATTA_OWED}), 0) AS unsettled,
+              COUNT(*) FILTER (WHERE ${ATTA_OWED} > 0) AS unsettled_count,
+              MIN(${ATTA_DELIVERED_AT}) FILTER (WHERE ${ATTA_OWED} > 0) AS unsettled_oldest
+         FROM atta_requests ar ${attaCashJoin(flags)}
         WHERE ar.collected_by_rider_id = $1 AND ar.status = 'delivered'`,
       [riderId]
     );
     attaCollected = num(attaCash.rows[0]?.collected);
     attaUnsettled = num(attaCash.rows[0]?.unsettled);
     attaUnsettledCount = num(attaCash.rows[0]?.unsettled_count);
+    attaOldest = attaCash.rows[0]?.unsettled_oldest ?? null;
   }
 
   // ── Settled so far ──────────────────────────────────────────────────────
   let totalSettled = 0;
-  if (settlementsReady) {
+  if (flags.settlements) {
     const settled = await query(
       `SELECT COALESCE(SUM(amount), 0) AS settled
          FROM rider_cash_settlements
@@ -191,6 +183,8 @@ export async function computeRiderStats(riderId: string): Promise<RiderStatsResu
   const unsettledEarned = round2(num(o.order_unsettled_earned));
   const paymentPending = round2(num(o.order_unsettled_due) + attaUnsettled);
 
+  const oldest = [o.order_unsettled_oldest, attaOldest].filter(Boolean).map((d) => new Date(d).getTime());
+
   return {
     stats,
     payment: {
@@ -204,6 +198,7 @@ export async function computeRiderStats(riderId: string): Promise<RiderStatsResu
       paymentPending,
       pendingOrders: num(o.order_unsettled_count),
       pendingAtta: attaUnsettledCount,
+      oldestPendingAt: oldest.length ? new Date(Math.min(...oldest)).toISOString() : null,
     },
   };
 }

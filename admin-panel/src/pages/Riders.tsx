@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Plus, Edit, Trash2, Users, Phone, Bike, Car, Truck, Search, BarChart3, DollarSign, Shield, ShieldOff,
-  Navigation2, MapPin, Star, Package,
+  KeyRound, Navigation2, MapPin, Star, Package,
 } from 'lucide-react';
 import { Layout } from '@/components/layout';
 import { Card } from '@/components/ui/Card';
@@ -14,6 +14,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { GoogleMarkerMap } from '@/components/ui/GoogleMarkerMap';
 import { RiderFormModal } from '@/components/riders/RiderFormModal';
+import { RiderPasswordModal } from '@/components/riders/RiderPasswordModal';
 import { RiderDetail, RiderPaymentModal } from '@/components/riders/RiderDetail';
 import { riderService } from '@/services/rider.service';
 import { offSocketEvent, onSocketEvent } from '@/services/socket';
@@ -64,6 +65,7 @@ export const Riders: React.FC = () => {
   const [formOpen, setFormOpen] = useState(false);
   const [editingRider, setEditingRider] = useState<Rider | null>(null);
   const [payRider, setPayRider] = useState<Rider | null>(null);
+  const [passwordRider, setPasswordRider] = useState<Rider | null>(null);
   const [detailRider, setDetailRider] = useState<Rider | null>(null);
 
   const [trackingRider, setTrackingRider] = useState<Rider | null>(null);
@@ -86,7 +88,7 @@ export const Riders: React.FC = () => {
   // Duty changes / task events from riders → refresh the list live.
   useEffect(() => {
     const refresh = () => queryClient.invalidateQueries({ queryKey: ['riders'] });
-    const events = ['rider:status', 'rider:task_failed', 'rider:task_completed'];
+    const events = ['rider:status', 'rider:task_failed', 'rider:task_completed', 'rider:password_request'];
     events.forEach((e) => onSocketEvent(e, refresh));
     return () => events.forEach((e) => offSocketEvent(e, refresh));
   }, [queryClient]);
@@ -367,12 +369,22 @@ export const Riders: React.FC = () => {
                     </div>
                     <p className="text-xs text-gray-400 mt-1">GPS {rider.isOnline ? 'live' : timeAgo(rider.locationUpdatedAt)}{rider.cityName ? ` · ${rider.cityName}` : ''}</p>
 
+                    {canManage && rider.passwordResetRequestedAt && (
+                      <button
+                        onClick={() => setPasswordRider(rider)}
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-amber-800 bg-amber-100 rounded-full px-2 py-1 hover:bg-amber-200"
+                      >
+                        <KeyRound className="w-3 h-3" /> Asked for a new password {timeAgo(rider.passwordResetRequestedAt)}
+                      </button>
+                    )}
+
                     <div className="flex flex-wrap items-center mt-3 gap-1">
                       <IconButton title="Live location" onClick={() => openRiderTracking(rider)} hover="blue"><Navigation2 className="w-4 h-4" /></IconButton>
                       <IconButton title="Tasks, pay, cash & feedback" onClick={() => setDetailRider(rider)} hover="blue"><BarChart3 className="w-4 h-4" /></IconButton>
                       {canManage && (
                         <>
                           <IconButton title="Edit" onClick={() => { setEditingRider(rider); setFormOpen(true); }} hover="primary"><Edit className="w-4 h-4" /></IconButton>
+                          <IconButton title="Change password" onClick={() => setPasswordRider(rider)} hover="primary"><KeyRound className="w-4 h-4" /></IconButton>
                           {rider.verificationStatus === 'pending' && (
                             <IconButton title="Verify — allow this rider to work" onClick={() => verifyMutation.mutate({ id: rider.id, status: 'verified' })} hover="green"><Shield className="w-4 h-4" /></IconButton>
                           )}
@@ -396,6 +408,7 @@ export const Riders: React.FC = () => {
         </div>
       )}
 
+      {passwordRider && <RiderPasswordModal rider={passwordRider} onClose={() => setPasswordRider(null)} />}
       {payRider && <RiderPaymentModal rider={payRider} onClose={() => setPayRider(null)} />}
       <RiderFormModal isOpen={formOpen} editing={editingRider} onClose={() => { setFormOpen(false); setEditingRider(null); }} />
       {trackingModal}

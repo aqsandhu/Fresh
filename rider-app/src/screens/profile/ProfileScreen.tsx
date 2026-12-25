@@ -8,6 +8,7 @@ import { useTaskStore } from '../../store/taskStore';
 import { useDutyStore } from '../../store/dutyStore';
 import { useT, tEnum } from '../../i18n';
 import Button from '../../components/Button';
+import { useUnsentEntries } from '../../hooks/useOfflineSync';
 import { ScreenHeader, Card, Badge, StatTile } from '../../components/ui';
 import { colors, radius, spacing, typography } from '../../theme';
 import { formatCurrency, getInitials, getRatingColor } from '../../utils/helpers';
@@ -39,6 +40,7 @@ const ProfileScreen: React.FC = () => {
   const { rider, logout, refreshProfile } = useAuthStore();
   const myStats = useTaskStore((s) => s.myStats);
   const isOnDuty = useDutyStore((s) => s.isOnDuty);
+  const unsent = useUnsentEntries().length;
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -47,7 +49,7 @@ const ProfileScreen: React.FC = () => {
   }, [refreshProfile]);
 
   const handleLogout = () => {
-    Alert.alert(t('profile.logoutConfirmTitle'), t('profile.logoutConfirmBody'), [
+    Alert.alert(t('profile.logoutConfirmTitle'), unsent > 0 ? t('unsent.signOutBody', { count: unsent }) : t('profile.logoutConfirmBody'), [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('profile.logout'), style: 'destructive', onPress: () => logout().catch(() => {}) },
     ]);
@@ -145,15 +147,15 @@ const styles = StyleSheet.create({
   avatarFallback: { width: 88, height: 88, borderRadius: 44, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: typography.size.display, fontWeight: typography.weight.bold, color: colors.white },
   statusDot: { position: 'absolute', right: 2, bottom: 2, width: 20, height: 20, borderRadius: 10, borderWidth: 3, borderColor: colors.surface },
-  name: { fontSize: typography.size.xxl, fontWeight: typography.weight.bold, color: colors.text },
+  name: { textAlign: 'center', fontSize: typography.size.xxl, fontWeight: typography.weight.bold, color: colors.text },
   phone: { fontSize: typography.size.md, color: colors.textSecondary, marginTop: 2 },
-  badges: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md },
   rating: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.gray100, paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radius.pill },
   ratingText: { fontSize: typography.size.sm, fontWeight: typography.weight.bold },
   ratingCount: { fontSize: typography.size.xs, color: colors.textMuted },
   vehicle: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
-  vehicleText: { fontSize: typography.size.sm, color: colors.textSecondary },
-  tiles: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg },
+  vehicleText: { flexShrink: 1, fontSize: typography.size.sm, color: colors.textSecondary },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.lg },
   menu: { marginTop: spacing.lg },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.lg },
   menuItemBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },

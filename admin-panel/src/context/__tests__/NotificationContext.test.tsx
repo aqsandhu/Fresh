@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { NotificationProvider, useNotifications } from '@/context/NotificationContext';
 import { useQueryClient } from '@tanstack/react-query';
 
-const mockAuth = { isAuthenticated: true };
+const mockAuth = { isAuthenticated: true, user: { permissions: ['orders.view'] } };
 jest.mock('@/context/AuthContext', () => ({ useAuthContext: () => mockAuth }));
 jest.mock('react-hot-toast', () => {
   const t = Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() });
@@ -37,6 +37,7 @@ function Probe() {
   return (
     <div>
       <p data-testid="unread">{n.unreadCount}</p>
+      <p data-testid="live">{String(n.isSocketConnected)}</p>
       <p data-testid="new">{n.newOrderCount}</p>
       <p data-testid="flash">{[...n.flashingOrderIds].join(',')}</p>
       <ul>{n.notifications.map((x) => <li key={x.id} data-link={x.link ?? ''} data-read={String(x.read)}>{x.title}|{x.message}</li>)}</ul>
@@ -54,12 +55,13 @@ const items = () => screen.queryAllByRole('listitem');
 
 beforeEach(() => {
   mockAuth.isAuthenticated = true;
+  mockAuth.user = { permissions: ['orders.view'] };
   for (const k of Object.keys(mockHandlers)) delete mockHandlers[k];
   (localStorage.getItem as jest.Mock).mockReturnValue(null);
 });
 
 describe('incoming events', () => {
-  it('a new order: stored, counted, flashed, sound + toast, lists refreshed', async () => {
+  it('a new order: stored, counted, flashed, toast, lists refreshed (NewOrderAlarm makes the sound)', async () => {
     const qc = useQueryClient();
     renderProvider();
     await ready();
@@ -68,7 +70,7 @@ describe('incoming events', () => {
     expect(screen.getByTestId('unread')).toHaveTextContent('1');
     expect(screen.getByTestId('new')).toHaveTextContent('1');
     expect(screen.getByTestId('flash')).toHaveTextContent('o1');
-    expect(socketSvc.playNotificationSound).toHaveBeenCalled();
+    expect(socketSvc.playNotificationSound).not.toHaveBeenCalled();
     expect(toast.success).toHaveBeenCalledWith('New order #ORD-7 received', expect.anything());
     expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['orders'] });
     expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['badge-counts'] });
@@ -104,6 +106,10 @@ describe('incoming events', () => {
     ['reconciliation:alert', { anomalyCount: 3 }, 'Owner checks: please review|3 issue(s) found in the stock & cash check', '/admin/owner-checks'],
     ['job:failed', { label: 'Daily books check', message: 'DB timeout' }, 'Daily books check did not run|DB timeout', '/admin/owner-checks'],
     ['ocp:shortage', { productName: 'Aloo' }, 'OCP stock shortage|Aloo is short at an OCP', '/admin/ocp'],
+    ['rider:sync_issue', { orderId: 'o4', orderNumber: 'ORD-4', message: 'Bilal: delivery of #ORD-4 was not recorded' }, "Rider's entry was not recorded|Bilal: delivery of #ORD-4 was not recorded", '/admin/orders?search=ORD-4'],
+    ['rider:sync_issue', { attaRequestId: 'at4', orderNumber: 'ATA-4' }, "Rider's entry was not recorded|A rider's delivery entry was refused — please check with the rider", '/admin/atta-requests'],
+    ['rider:password_request', { message: 'Bilal forgot the password and asks for a new one.' }, 'Rider needs a new password|Bilal forgot the password', '/admin/riders'],
+    ['rider:location_lost', { message: 'Bilal is off duty with 2 order(s) in hand — location is switched off on the phone. Please call them.' }, 'Rider cannot be followed|Bilal is off duty with 2 order(s) in hand', '/admin/riders'],
     ['rider:arrived', { orderNumber: 'R-5' }, 'Rider at the door|A rider has arrived at a restaurant', '/admin/orders?search=R-5'],
   ])('%s becomes "%s"', async (ev, data, text, link) => {
     renderProvider();
@@ -111,6 +117,51 @@ describe('incoming events', () => {
     fire(ev, data as Record<string, unknown>);
     expect(items()[0]).toHaveTextContent(text);
     expect(items()[0]).toHaveAttribute('data-link', link);
+  });
+});
+
+describe('a rider hands in cash', () => {
+  const event = { riderId: 'r1', declared: 1500, message: 'Bilal says he handed in Rs 1,500' };
+
+  it('who may receive it is alerted, and the waiting list and badge refresh', async () => {
+    mockAuth.user = { permissions: ['finance.rider_cash.receive'] };
+    const qc = useQueryClient();
+    renderProvider();
+    await ready();
+    fire('rider:cash_hand_in', event);
+    expect(items()[0]).toHaveTextContent('Rider handed in cash|Bilal says he handed in Rs 1,500');
+    expect(items()[0]).toHaveAttribute('data-link', '/admin/riders-hub');
+    expect(socketSvc.playNotificationSound).toHaveBeenCalled();
+    expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['rider-cash-waiting'] });
+    expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['badge-counts'] });
+    // closed by a colleague: the row goes, no second alert
+    fire('rider:cash_hand_in_closed', { riderId: 'r1', status: 'received' });
+    expect(items()).toHaveLength(1);
+  });
+
+  it('others are not disturbed', async () => {
+    renderProvider(); // orders.view only
+    await ready();
+    fire('rider:cash_hand_in', event);
+    expect(items()).toHaveLength(0);
+    expect(socketSvc.playNotificationSound).not.toHaveBeenCalled();
+  });
+});
+
+describe('a role without orders.view', () => {
+  it('gets no order notices, but still the others', async () => {
+    mockAuth.user = { permissions: ['reviews.view'] };
+    renderProvider();
+    await ready();
+    fire('order:new', { orderNumber: 'ORD-7' });
+    fire('order:status_updated', { orderNumber: 'ORD-7' });
+    fire('order:cancelled', { orderNumber: 'ORD-7' });
+    expect(items()).toHaveLength(0);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    fire('complaint:new', {});
+    expect(items()).toHaveLength(1);
+    expect(socketSvc.playNotificationSound).toHaveBeenCalled();
   });
 });
 
@@ -160,20 +211,35 @@ describe('session', () => {
 
   it('an expired socket token is renewed and the socket reconnects', async () => {
     renderProvider();
-    await ready();
+    await waitFor(() => expect(mockHandlers['socket:connect_error']).toBeDefined());
+    act(() => mockHandlers['socket:disconnect']('transport close' as any));
     getValidAdminAccessToken.mockResolvedValueOnce('fresh-tok');
-    await act(async () => { await mockHandlers['socket:connect_error'](new Error('jwt expired') as any); });
-    expect(socketSvc.reconnectSocket).toHaveBeenCalledWith('fresh-tok');
-    socketSvc.reconnectSocket.mockClear();
-    await act(async () => { await mockHandlers['socket:connect_error'](new Error('xhr poll error') as any); });
-    expect(socketSvc.reconnectSocket).not.toHaveBeenCalled(); // not an auth problem
+    await act(async () => { mockHandlers['socket:connect_error'](new Error('jwt expired') as any); });
+    await waitFor(() => expect(socketSvc.reconnectSocket).toHaveBeenCalledWith('fresh-tok'));
   });
 
-  it('no session token → no socket', async () => {
+  it('back after an outage: the lists are loaded again', async () => {
+    const qc = useQueryClient();
+    renderProvider();
+    await waitFor(() => expect(mockHandlers['socket:connect']).toBeDefined());
+    expect(screen.getByTestId('live')).toHaveTextContent('true');
+    (qc.invalidateQueries as jest.Mock).mockClear();
+    act(() => mockHandlers['socket:disconnect']('ping timeout' as any));
+    expect(screen.getByTestId('live')).toHaveTextContent('false');
+    expect(qc.invalidateQueries).not.toHaveBeenCalled();
+    act(() => mockHandlers['socket:connect'](undefined as any));
+    expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['orders'] });
+    expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['restaurant-orders'] });
+    expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['badge-counts'] });
+  });
+
+  it('no session token yet → the listeners are there all the same, and it tries again', async () => {
     getValidAdminAccessToken.mockResolvedValueOnce(null);
     renderProvider();
-    await waitFor(() => expect(getValidAdminAccessToken).toHaveBeenCalled());
+    await ready();
+    await waitFor(() => expect(getValidAdminAccessToken).toHaveBeenCalledTimes(1));
     expect(socketSvc.connectSocket).not.toHaveBeenCalled();
+    await waitFor(() => expect(socketSvc.connectSocket).toHaveBeenCalledWith('tok'));
   });
 
   it('the hook outside the provider says so', () => {

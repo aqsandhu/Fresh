@@ -43,6 +43,8 @@ interface NavItem {
   label: string;
   icon: React.ReactNode;
   badge?: 'orders' | 'riderApplications' | 'restaurantRequests' | 'approvals';
+  /** Counted into the same badge. */
+  badgePlus?: 'riderCashHandIns';
 }
 
 const navItems: NavItem[] = [
@@ -55,7 +57,7 @@ const navItems: NavItem[] = [
   { path: '/admin/corruption-audit', label: 'AI Audit', icon: <ScanSearch className="w-5 h-5" /> },
   { path: '/admin/customers', label: 'Customers', icon: <Users className="w-5 h-5" /> },
   { path: '/admin/abandoned-carts', label: 'Abandoned Carts', icon: <ShoppingCart className="w-5 h-5" /> },
-  { path: '/admin/riders-hub', label: 'Riders', icon: <Bike className="w-5 h-5" />, badge: 'riderApplications' },
+  { path: '/admin/riders-hub', label: 'Riders', icon: <Bike className="w-5 h-5" />, badge: 'riderApplications', badgePlus: 'riderCashHandIns' },
   { path: '/admin/restaurants', label: 'Restaurants', icon: <UtensilsCrossed className="w-5 h-5" />, badge: 'restaurantRequests' },
   { path: '/admin/ocp', label: 'Collection Points', icon: <Store className="w-5 h-5" /> },
   { path: '/admin/atta-requests', label: 'Atta Chakki', icon: <Wheat className="w-5 h-5" /> },
@@ -133,7 +135,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
               if (item.path === '/admin/baskets' && user?.role !== 'super_admin') return false;
               return canAccessRoute(item.path, user?.permissions);
             })
-            .map((item) => (
+            .map((item) => {
+            const waiting = (item.badge ? badgeCounts?.[item.badge] || 0 : 0) + (item.badgePlus ? badgeCounts?.[item.badgePlus] || 0 : 0);
+            return (
             <NavLink
               key={item.path}
               to={item.path}
@@ -150,13 +154,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
                 {item.icon}
               </span>
               <span className="flex-1">{item.label}</span>
-              {item.badge && (badgeCounts?.[item.badge] || 0) > 0 && (
+              {waiting > 0 && (
                 <span className="ml-2 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-semibold">
-                  {badgeCounts![item.badge]}
+                  {waiting}
                 </span>
               )}
             </NavLink>
-          ))}
+            );
+          })}
         </nav>
 
         {/* User info & Logout */}
