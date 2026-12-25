@@ -172,6 +172,8 @@ Push notifications are configured using Expo Notifications. The app handles:
 - Atta request updates
 - Promotional notifications
 
+Setup (Firebase file, Expo key, checks on a phone): [docs/PUSH_NOTIFICATIONS.md](../docs/PUSH_NOTIFICATIONS.md)
+
 ### Location Services
 - Google Maps integration for address selection
 - Real-time rider tracking on map

@@ -27,7 +27,6 @@ import PinReauthGate from '@/components/auth/PinReauthGate'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { authApi } = require('@/lib/api')
-const toast = require('react-hot-toast').default
 
 const DAY = 24 * 60 * 60 * 1000
 beforeEach(() => {
@@ -66,7 +65,7 @@ describe('PinReauthGate', () => {
     authApi.verifyPin.mockRejectedValueOnce({ response: { status: 401, data: { message: 'Incorrect PIN' } } })
     gate()
     await pin('0000')
-    expect(toast.error).toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Incorrect PIN')
     expect(screen.queryByText('checkout page')).toBeNull()
     expect(screen.getByLabelText('PIN digit 1 of 4')).toHaveValue('')
   })

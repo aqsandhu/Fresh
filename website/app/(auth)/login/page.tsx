@@ -27,6 +27,7 @@ import { isOtpBypassEnabled, otpBypassHint, resolveOtpMode, isCodeEntryMode, typ
 import { pinSignInErrorMessage } from '@/lib/signInError'
 import { isWeakPin, WEAK_PIN_MESSAGE } from '@/lib/pinStrength'
 import PinInput from '@/components/auth/PinInput'
+import FormError from '@/components/auth/FormError'
 import BrandLogo from '@/components/ui/BrandLogo'
 import AutoHeight from '@/components/ui/AutoHeight'
 import {
@@ -68,11 +69,14 @@ export default function LoginPage() {
   const [otpChannel, setOtpChannel] = useState<'whatsapp' | 'sms' | undefined>(undefined)
   const [newPin, setNewPin] = useState('')
   const [newPinConfirm, setNewPinConfirm] = useState('')
+  // Shown under the boxes until the next try (never a pop-up that disappears).
+  const [formError, setFormError] = useState('')
 
   const confirmationResultRef = useRef<ConfirmationResult | null>(null)
   const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null)
   const resetIdTokenRef = useRef<string | null>(null)
   const resetOtpCodeRef = useRef<string | null>(null)
+  const resetPassRef = useRef<string | undefined>(undefined)
 
   // Resend countdown timer
   useEffect(() => {
@@ -115,12 +119,9 @@ export default function LoginPage() {
         return
       }
 
-      if (searchParams.get('phone')) {
-        setBootstrapping(false)
-        return
-      }
-
-      const saved = getLastPhone()
+      // A number handed over (e.g. "already registered" at sign-up), or the
+      // one last used on this device: straight to its PIN.
+      const saved = searchParams.get('phone') || getLastPhone()
       if (!saved) {
         setBootstrapping(false)
         return
@@ -163,6 +164,7 @@ export default function LoginPage() {
   // ── Send OTP ──────────────────────────────────────────────────────────
   const sendOtp = async (phoneNumber: string, channel?: 'whatsapp' | 'sms') => {
     setIsLoading(true)
+    setFormError('')
     try {
       // Step 1: Check user existence with backend (backend-OTP mode also sends
       // the code here — WhatsApp first, SMS fallback).
@@ -214,8 +216,7 @@ export default function LoginPage() {
       // etc.) instead of just "Failed to send OTP".
       const backendMsg = err?.response?.data?.message
       const msg = backendMsg || firebaseErrorMessage(err, 'Failed to send OTP. Please try again.')
-      // Long messages don't fit in default toast — let the user read it.
-      toast.error(msg, { duration: 8000 })
+      setFormError(msg)
       // eslint-disable-next-line no-console
       console.error('[Firebase OTP send error]', err)
       recaptchaVerifierRef.current?.clear()
@@ -231,6 +232,7 @@ export default function LoginPage() {
   const onPhoneSubmit = async (data: PhoneForm) => {
     setPhone(data.phone)
     setIsLoading(true)
+    setFormError('')
     try {
       const status = await authApi.pinStatus(data.phone)
 
@@ -258,8 +260,7 @@ export default function LoginPage() {
       }
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      const msg = err?.response?.data?.message || 'Failed to start sign-in. Please try again.'
-      toast.error(msg)
+      setFormError(err?.response?.data?.message || 'Could not start sign-in. Check your connection and try again.')
     } finally {
       setIsLoading(false)
     }
@@ -269,6 +270,7 @@ export default function LoginPage() {
   const verifyPinHandler = useCallback(async (entered: string) => {
     if (entered.length !== 4) return
     setIsLoading(true)
+    setFormError('')
     try {
       const res = await authApi.verifyPin(normalizedPhone || phone, entered)
       const { user, tokens } = res.data
@@ -288,8 +290,7 @@ export default function LoginPage() {
       router.push(redirectTo)
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      const msg = pinSignInErrorMessage(err)
-      toast.error(msg)
+      setFormError(pinSignInErrorMessage(err))
       setPin('')
     } finally {
       setIsLoading(false)
@@ -299,7 +300,9 @@ export default function LoginPage() {
   const handleUseAnotherNumber = () => {
     clearLastPhone()
     setStep('phone')
+    setFormError('')
     setPhone('')
+    setValue('phone', '')
     setNormalizedPhone('')
     setPin('')
     setUserName(null)
@@ -313,12 +316,13 @@ export default function LoginPage() {
   }
 
   const handleNewPinSubmit = async () => {
+    setFormError('')
     if (newPin.length !== 4 || newPinConfirm.length !== 4) {
-      toast.error('Please enter and confirm your 4-digit PIN.')
+      setFormError('Please enter and confirm your 4-digit PIN.')
       return
     }
     if (newPin !== newPinConfirm) {
-      toast.error('PINs do not match. Please try again.')
+      setFormError('PINs do not match. Please try again.')
       setNewPin('')
       setNewPinConfirm('')
       return
@@ -326,7 +330,7 @@ export default function LoginPage() {
     // Same rule as the server and the checkout sign-up (B33) — say so before
     // sending, not after the round trip.
     if (isWeakPin(newPin)) {
-      toast.error(WEAK_PIN_MESSAGE)
+      setFormError(WEAK_PIN_MESSAGE)
       setNewPin('')
       setNewPinConfirm('')
       return
@@ -337,12 +341,13 @@ export default function LoginPage() {
       if (isCodeEntryMode(otpMode)) {
         const code = resetOtpCodeRef.current
         if (!code) {
-          toast.error('Verification expired. Please request OTP again.')
+          setFormError('The code has expired. Please tap "Forgot PIN" to get a new one.')
           setStep('pin')
           return
         }
-        await authApi.resetPinWithCode(normalizedPhone || phone, code, newPin)
-        const res = await authApi.verifyLoginWithCode(normalizedPhone || phone, code)
+        await authApi.resetPinWithCode(normalizedPhone || phone, code, newPin, resetPassRef.current)
+        // Sign in with the new PIN: the code has been used by now.
+        const res = await authApi.verifyPin(normalizedPhone || phone, newPin)
         const { user, tokens } = res.data
         setLastPhone(user.phone)
         setAuth(
@@ -357,7 +362,7 @@ export default function LoginPage() {
         )
       } else {
         if (!resetIdTokenRef.current) {
-          toast.error('Verification expired. Please request OTP again.')
+          setFormError('The code has expired. Please tap "Forgot PIN" to get a new one.')
           setStep('pin')
           return
         }
@@ -381,14 +386,14 @@ export default function LoginPage() {
       setOtpPurpose('login')
       resetIdTokenRef.current = null
       resetOtpCodeRef.current = null
+      resetPassRef.current = undefined
       setNewPin('')
       setNewPinConfirm('')
       const redirectTo = sanitizeRedirect(searchParams.get('redirect'))
       router.push(redirectTo)
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      const msg = err?.response?.data?.message || 'Failed to reset PIN. Please try again.'
-      toast.error(msg)
+      setFormError(err?.response?.data?.message || 'Your new PIN could not be saved. Please try again.')
       setNewPin('')
       setNewPinConfirm('')
     } finally {
@@ -402,11 +407,12 @@ export default function LoginPage() {
     const codeEntry = isCodeEntryMode(otpMode)
     if (!codeEntry && !confirmationResultRef.current) return
     setIsLoading(true)
+    setFormError('')
     try {
       if (otpPurpose === 'resetPin') {
         if (codeEntry) {
-          // Backend/bypass: the code itself proves ownership — reuse it for
-          // reset-pin + verify-login in handleNewPinSubmit.
+          // A wrong code is refused here, not after the new PIN was typed twice.
+          resetPassRef.current = await authApi.checkOtpCode(normalizedPhone || phone, code, 'reset_pin')
           resetOtpCodeRef.current = code
         } else {
           const result = await confirmationResultRef.current!.confirm(code)
@@ -435,7 +441,11 @@ export default function LoginPage() {
         )
         toast.success('Login successful!')
         const redirectTo = sanitizeRedirect(searchParams.get('redirect'))
-        router.push(redirectTo)
+        // An account that never got a PIN: choose one now, else every sign-in
+        // needs a code again.
+        router.push(
+          res.data.hasPin === false ? `/settings/pin?redirect=${encodeURIComponent(redirectTo)}` : redirectTo
+        )
         return
       }
 
@@ -465,8 +475,7 @@ export default function LoginPage() {
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
       const backendMsg = err?.response?.data?.message
-      const msg = backendMsg || firebaseErrorMessage(err, 'Invalid OTP. Please try again.')
-      toast.error(msg, { duration: 8000 })
+      setFormError(backendMsg || firebaseErrorMessage(err, 'Wrong code. Please check it and try again.'))
       // eslint-disable-next-line no-console
       console.error('[OTP verify error]', err)
       setOtp(['', '', '', '', '', ''])
@@ -593,6 +602,7 @@ export default function LoginPage() {
                     {...register('phone')}
                     error={errors.phone?.message}
                   />
+                  <FormError message={formError} />
 
                   <Button type="submit" fullWidth isLoading={isLoading} size="lg">
                     Continue
@@ -613,6 +623,7 @@ export default function LoginPage() {
               >
                 <div className="space-y-6">
                   <PinInput value={pin} onChange={setPin} onComplete={verifyPinHandler} disabled={isLoading} />
+                  <FormError message={formError} />
                   {isLoading && (
                     <div className="flex items-center justify-center gap-2 text-primary-600">
                       <Loader2 className="w-5 h-5 animate-spin" />
@@ -670,6 +681,7 @@ export default function LoginPage() {
                       size="compact"
                     />
                   </div>
+                  <FormError message={formError} />
                   <Button
                     fullWidth
                     size="lg"
@@ -706,6 +718,7 @@ export default function LoginPage() {
                       />
                     ))}
                   </div>
+                  <FormError message={formError} />
 
                   {isLoading && (
                     <div className="flex items-center justify-center gap-2 text-primary-600">
@@ -757,6 +770,7 @@ export default function LoginPage() {
                   <button
                     onClick={() => {
                       setOtpPurpose('login')
+                      setFormError('')
                       setStep('phone')
                       setOtp(['', '', '', '', '', ''])
                     }}

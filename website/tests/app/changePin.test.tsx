@@ -20,7 +20,6 @@ import ChangePinPage from '@/app/(shop)/settings/pin/page'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { authApi } = require('@/lib/api')
-const toast = require('react-hot-toast').default
 
 beforeEach(() => {
   Object.assign(mockAuth, { isAuthenticated: true, hasHydrated: true, user: { phone: '03001230001' }, markPinVerified: jest.fn(), logout: jest.fn() })
@@ -48,7 +47,7 @@ describe('ChangePinPage', () => {
     render(<ChangePinPage />)
     await enter('Current PIN', '4826')
     await enter('New PIN', '0000')
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/too easy to guess/))
+    expect(screen.getByRole('alert')).toHaveTextContent(/too easy to guess/)
     expect(screen.queryByLabelText('Confirm PIN digit 1 of 4')).toBeNull()
     expect(authApi.setPin).not.toHaveBeenCalled()
   })
@@ -70,10 +69,10 @@ describe('ChangePinPage', () => {
     await enter('Current PIN', '1357')
     await enter('New PIN', '5718')
     await enter('Confirm PIN', '5719')
-    expect(toast.error).toHaveBeenCalledWith('PINs do not match. Try again.')
+    expect(screen.getByRole('alert')).toHaveTextContent(/not the same/)
     await enter('New PIN', '5718')
     await enter('Confirm PIN', '5718')
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Current PIN is incorrect'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Current PIN is incorrect'))
     expect(await screen.findByLabelText('Current PIN digit 1 of 4')).toBeInTheDocument()
   })
 

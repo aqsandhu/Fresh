@@ -27,7 +27,6 @@ import Input from '@/components/ui/Input'
 import { useAuthStore } from '@/store/cartStore'
 import { authApi, addressesApi } from '@/lib/api'
 import MyCouponsCard from '@/components/coupons/MyCouponsCard'
-import { clearLastPhone } from '@/lib/phoneStorage'
 
 interface UserProfile {
   id: string
@@ -45,7 +44,7 @@ interface AddressData {
 
 export default function ProfilePage() {
   const router = useRouter()
-  const { user: authUser, isAuthenticated, hasHydrated, logout } = useAuthStore()
+  const { user: authUser, isAuthenticated, hasHydrated, logout, setUser: setAuthUser } = useAuthStore()
   const [isEditing, setIsEditing] = useState(false)
   const [user, setUser] = useState<UserProfile | null>(null)
   const [addresses, setAddresses] = useState<AddressData[]>([])
@@ -115,12 +114,19 @@ export default function ProfilePage() {
   }, [hasHydrated, isAuthenticated, router, loadProfile, loadAddresses])
 
   const handleSaveProfile = async () => {
+    const name = editName.trim()
+    if (name.length < 2) {
+      toast.error('Please write your name')
+      return
+    }
     setSaving(true)
     try {
       // Empty string clears the email on the server (undefined would leave the
       // old address in place, so "remove my email" never worked).
-      await authApi.updateProfile({ full_name: editName, email: editEmail.trim() })
-      setUser(prev => prev ? { ...prev, name: editName, email: editEmail } : prev)
+      await authApi.updateProfile({ full_name: name, email: editEmail.trim() })
+      setUser(prev => prev ? { ...prev, name, email: editEmail.trim() } : prev)
+      // The header and checkout read the name from here.
+      if (authUser) setAuthUser({ ...authUser, name, email: editEmail.trim() })
       setIsEditing(false)
       toast.success('Profile updated successfully!')
     } catch (errCaught: unknown) {
@@ -145,10 +151,9 @@ export default function ProfilePage() {
   }
 
   const handleLogout = () => {
-    // Signing out on purpose = forget this number on the device, so the next
-    // person at a shared computer does not see it at checkout (N1). An expired
-    // session still keeps it for the quick PIN return.
-    clearLastPhone()
+    // The number stays on this device, so coming back asks for the PIN and not
+    // for a new code. Only its last digits are ever shown (N1), and "Login with
+    // another number" forgets it.
     logout()
     toast.success('Logged out successfully!')
     window.location.href = '/'

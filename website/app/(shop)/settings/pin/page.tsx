@@ -21,6 +21,8 @@ import { m } from 'framer-motion'
 import { ArrowLeft, ShieldCheck, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PinInput from '@/components/auth/PinInput'
+import FormError from '@/components/auth/FormError'
+import { sanitizeRedirect } from '@/lib/utils'
 import Button from '@/components/ui/Button'
 import { authApi } from '@/lib/api'
 import { useAuthStore } from '@/store/cartStore'
@@ -39,6 +41,7 @@ export default function ChangePinPage() {
   const [pin, setPin] = useState('')
   const [pinConfirm, setPinConfirm] = useState('')
   const [isSaving, setIsSaving] = useState(false)
+  const [formError, setFormError] = useState('')
 
   useEffect(() => {
     if (!hasHydrated) return
@@ -76,6 +79,7 @@ export default function ChangePinPage() {
   }, [isAuthenticated, user?.phone])
 
   const handleCurrent = (entered: string) => {
+    setFormError('')
     setCurrentPin(entered)
     setPin('')
     setPinConfirm('')
@@ -83,15 +87,21 @@ export default function ChangePinPage() {
   }
 
   const handleFirst = (entered: string) => {
+    setFormError('')
     // Same rule as the server (B33) — before the second entry.
     if (isWeakPin(entered)) {
-      toast.error(WEAK_PIN_MESSAGE)
+      setFormError(WEAK_PIN_MESSAGE)
       setPin('')
       return
     }
     setPin(entered)
     setPinConfirm('')
     setStage('confirm')
+  }
+
+  const startOver = () => {
+    setFormError('')
+    resetFlow()
   }
 
   const resetFlow = () => {
@@ -102,8 +112,9 @@ export default function ChangePinPage() {
   }
 
   const handleConfirm = async (entered: string) => {
+    setFormError('')
     if (entered !== pin) {
-      toast.error('PINs do not match. Try again.')
+      setFormError('The two PINs are not the same. Enter your new PIN again.')
       setStage('create')
       setPin('')
       setPinConfirm('')
@@ -121,11 +132,12 @@ export default function ChangePinPage() {
       }
       markPinVerified() // satisfies the checkout re-auth gate immediately
       toast.success('PIN updated')
-      router.push('/profile')
+      // Sent here right after a sign-in without a PIN → on to where they were going.
+      const next = new URLSearchParams(window.location.search).get('redirect')
+      router.push(next ? sanitizeRedirect(next) : '/profile')
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      const msg = err?.response?.data?.message || 'Could not update PIN. Please try again.'
-      toast.error(msg)
+      setFormError(err?.response?.data?.message || 'Could not update PIN. Please try again.')
       resetFlow()
     } finally {
       setIsSaving(false)
@@ -182,6 +194,9 @@ export default function ChangePinPage() {
               disabled={isSaving}
             />
           )}
+          <div className="mt-4">
+            <FormError message={formError} />
+          </div>
 
           {isSaving && (
             <div className="flex items-center justify-center gap-2 text-primary-600 mt-4">
@@ -191,7 +206,7 @@ export default function ChangePinPage() {
           )}
 
           {stage !== 'current' && hasPin !== null && !isSaving && (
-            <Button variant="ghost" onClick={resetFlow} className="mx-auto mt-4">
+            <Button variant="ghost" onClick={startOver} className="mx-auto mt-4">
               Start over
             </Button>
           )}

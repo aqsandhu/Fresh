@@ -9,8 +9,8 @@ import Link from 'next/link'
 import { useRouter, usePathname } from 'next/navigation'
 import { m } from 'framer-motion'
 import { ShieldCheck, Loader2 } from 'lucide-react'
-import toast from 'react-hot-toast'
 import PinInput from './PinInput'
+import FormError from './FormError'
 import { authApi } from '@/lib/api'
 import { useAuthStore } from '@/store/cartStore'
 import { maskPhone, PIN_STALE_MS } from '@/lib/phoneStorage'
@@ -28,6 +28,7 @@ export default function PinReauthGate({ thresholdMs = PIN_STALE_MS, children }: 
   const pathname = usePathname() || '/checkout'
   const [pin, setPin] = useState('')
   const [isVerifying, setIsVerifying] = useState(false)
+  const [formError, setFormError] = useState('')
   const [stale, setStale] = useState<boolean>(() => {
     if (!pinVerifiedAt) return true
     return Date.now() - pinVerifiedAt > thresholdMs
@@ -62,10 +63,11 @@ export default function PinReauthGate({ thresholdMs = PIN_STALE_MS, children }: 
 
   const handleVerify = async (entered: string) => {
     if (!user?.phone) {
-      toast.error('Session error. Please log in again.')
+      setFormError('Session error. Please log in again.')
       return
     }
     setIsVerifying(true)
+    setFormError('')
     try {
       const res = await authApi.verifyPin(user.phone, entered)
       const tokens = res.data?.tokens
@@ -92,8 +94,7 @@ export default function PinReauthGate({ thresholdMs = PIN_STALE_MS, children }: 
       setPin('')
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      const msg = pinSignInErrorMessage(err, 'Wrong PIN. Please try again.')
-      toast.error(msg)
+      setFormError(pinSignInErrorMessage(err, 'Wrong PIN. Please try again.'))
       setPin('')
     } finally {
       setIsVerifying(false)
@@ -124,6 +125,9 @@ export default function PinReauthGate({ thresholdMs = PIN_STALE_MS, children }: 
           </p>
         </div>
         <PinInput value={pin} onChange={setPin} onComplete={handleVerify} disabled={isVerifying} />
+        <div className="mt-4">
+          <FormError message={formError} />
+        </div>
         {isVerifying && (
           <div className="flex items-center justify-center gap-2 text-primary-600 mt-4">
             <Loader2 className="w-5 h-5 animate-spin" />

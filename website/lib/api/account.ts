@@ -40,9 +40,30 @@ export const authApi = {
     code: string
     full_name: string
     email?: string
+    /** From checkOtpCode. */
+    verificationToken?: string
   }) => {
     const response = await api.post('/auth/verify-register', data)
     return response.data
+  },
+
+  /**
+   * Is this code right? Asked on the code screen itself, so a wrong code is
+   * refused there. Returns a pass for the next step (sign-up, new PIN), or
+   * undefined when the server is older and cannot check a code on its own.
+   */
+  checkOtpCode: async (
+    phone: string,
+    code: string,
+    purpose: 'register' | 'reset_pin'
+  ): Promise<string | undefined> => {
+    try {
+      const response = await api.post('/auth/verify-otp', { phone, code, purpose })
+      return response.data?.data?.verificationToken
+    } catch (error) {
+      if ((error as { response?: { status?: number } })?.response?.status === 404) return undefined
+      throw error
+    }
   },
 
   // Self-service account deletion (Play Store / App Store requirement) —
@@ -80,8 +101,13 @@ export const authApi = {
     return response.data
   },
 
-  resetPinWithCode: async (phone: string, code: string, newPin: string) => {
-    const response = await api.post('/auth/reset-pin', { phone, code, newPin })
+  resetPinWithCode: async (phone: string, code: string, newPin: string, verificationToken?: string) => {
+    const response = await api.post('/auth/reset-pin', {
+      phone,
+      code,
+      newPin,
+      ...(verificationToken ? { verificationToken } : {}),
+    })
     return response.data
   },
 

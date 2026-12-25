@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Camera } from 'lucide-react'
+import { Camera, ImageIcon } from 'lucide-react'
 import { resolveImageUrl } from '@/lib/utils'
 import DoorPhotoCropModal from './DoorPhotoCropModal'
 
@@ -14,6 +14,7 @@ type Props = {
 /** Door picture upload + crop flow — matches customer-app CheckoutAddressForm. */
 export default function DoorPhotoField({ value, onChange, existingUrl }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const cameraRef = useRef<HTMLInputElement>(null)
   const [cropFile, setCropFile] = useState<File | null>(null)
   const [cropPreviewUrl, setCropPreviewUrl] = useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
@@ -89,6 +90,27 @@ export default function DoorPhotoField({ value, onChange, existingUrl }: Props) 
         )}
       </button>
 
+      {/* Phones and tablets: the camera opens at once. A computer has no such
+          camera button to offer — the box above opens its files. */}
+      <div className="mt-2 hidden gap-2 [@media(pointer:coarse)]:flex">
+        <button
+          type="button"
+          onClick={() => cameraRef.current?.click()}
+          className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm font-semibold text-gray-700"
+        >
+          <Camera className="h-5 w-5 text-primary-600" />
+          Take photo
+        </button>
+        <button
+          type="button"
+          onClick={openPicker}
+          className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm font-semibold text-gray-700"
+        >
+          <ImageIcon className="h-5 w-5 text-primary-600" />
+          Gallery
+        </button>
+      </div>
+
       {value && (
         <div className="mt-2 flex flex-wrap gap-3">
           <button
@@ -112,6 +134,19 @@ export default function DoorPhotoField({ value, onChange, existingUrl }: Props) 
         ref={inputRef}
         type="file"
         accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          onFileSelected(e.target.files?.[0] || null)
+          e.target.value = ''
+        }}
+      />
+
+      <input
+        ref={cameraRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        aria-label="Take a photo of your door"
         className="hidden"
         onChange={(e) => {
           onFileSelected(e.target.files?.[0] || null)

@@ -25,7 +25,8 @@ jest.mock('@/lib/otpBypass', () => ({
   resolveOtpMode: (m?: string) => (m === 'backend' || m === 'bypass' ? m : 'firebase'),
   isCodeEntryMode: (m: string) => m === 'backend' || m === 'bypass',
 }))
-jest.mock('@/lib/phoneStorage', () => ({ getLastPhone: () => null, setLastPhone: jest.fn(), maskPhone: (p: string) => p }))
+const mockLastPhone = { value: null as string | null }
+jest.mock('@/lib/phoneStorage', () => ({ getLastPhone: () => mockLastPhone.value, clearLastPhone: jest.fn(() => { mockLastPhone.value = null }), setLastPhone: jest.fn(), maskPhone: (p: string) => p }))
 jest.mock('@/components/ui/AutoHeight', () => ({ __esModule: true, default: ({ children }: any) => <>{children}</> }))
 jest.mock('@/components/guidance/GuidanceTips', () => ({ __esModule: true, default: () => null }))
 const mockSetAuth = jest.fn()
@@ -33,7 +34,7 @@ jest.mock('@/store/cartStore', () => ({ useAuthStore: () => ({ setAuth: mockSetA
 jest.mock('@/lib/api', () => ({
   authApi: {
     pinStatus: jest.fn(), sendOtp: jest.fn(), verifyPin: jest.fn(), verifyLoginWithCode: jest.fn(), verifyLogin: jest.fn(),
-    verifyRegisterWithCode: jest.fn(), verifyRegister: jest.fn(), setPin: jest.fn(),
+    verifyRegisterWithCode: jest.fn(), verifyRegister: jest.fn(), setPin: jest.fn(), checkOtpCode: jest.fn(),
   },
 }))
 
@@ -51,6 +52,8 @@ beforeEach(() => {
   authApi.sendOtp.mockResolvedValue({ data: { phone: '+923001230009', mode: 'backend', channel: 'sms' } })
   for (const fn of [authApi.verifyPin, authApi.verifyLoginWithCode, authApi.verifyRegisterWithCode]) fn.mockResolvedValue(ok)
   authApi.setPin.mockResolvedValue({ success: true })
+  authApi.checkOtpCode.mockResolvedValue('pass-1')
+  mockLastPhone.value = null
 })
 
 const submitPhone = async (phone = '03001230009') => {
@@ -81,6 +84,27 @@ describe('CheckoutAuthPanel', () => {
     expect(mockPush).not.toHaveBeenCalled() // the checkout re-renders in place
   })
 
+  it('back on the same device: straight to the PIN, only the masked number shown; "another number" forgets it', async () => {
+    mockLastPhone.value = '03001230009'
+    authApi.pinStatus.mockResolvedValue({ exists: true, hasPin: true, fullName: 'Sana' })
+    render(<CheckoutAuthPanel />)
+    expect(await screen.findByLabelText('PIN digit 1 of 4')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /another number|different number/i }))
+    expect(await screen.findByLabelText('Mobile number')).toHaveValue('')
+    expect(mockLastPhone.value).toBeNull()
+  })
+
+  it('a wrong code is refused on the code step', async () => {
+    authApi.pinStatus.mockResolvedValue({ exists: false, hasPin: false })
+    authApi.checkOtpCode.mockRejectedValueOnce({ response: { status: 401, data: { message: 'Wrong code' } } })
+    jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    render(<CheckoutAuthPanel />)
+    await submitPhone()
+    await code('000000')
+    expect(screen.getByRole('alert')).toHaveTextContent('Wrong code')
+    expect(screen.queryByLabelText('Full name')).toBeNull()
+  })
+
   it('an account without a PIN signs in with the code', async () => {
     authApi.pinStatus.mockResolvedValue({ exists: true, hasPin: false })
     render(<CheckoutAuthPanel />)
@@ -100,11 +124,11 @@ describe('CheckoutAuthPanel', () => {
     fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Sana Khan' } })
     fireEvent.change(screen.getByLabelText('New PIN digit 1 of 4'), { target: { value: '1111' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Create account/ })) })
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/too easy to guess/))
+    expect(screen.getByRole('alert')).toHaveTextContent(/too easy to guess/)
     expect(authApi.verifyRegisterWithCode).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText('New PIN digit 1 of 4'), { target: { value: '4826' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Create account/ })) })
-    await waitFor(() => expect(authApi.verifyRegisterWithCode).toHaveBeenCalledWith({ phone: '+923001230009', code: '424242', full_name: 'Sana Khan' }))
+    await waitFor(() => expect(authApi.verifyRegisterWithCode).toHaveBeenCalledWith({ phone: '+923001230009', code: '424242', full_name: 'Sana Khan', verificationToken: 'pass-1' }))
     expect(authApi.setPin).toHaveBeenCalledWith('4826')
     expect(toast.success).toHaveBeenCalledWith('Account ready — you are signed in!')
   })
@@ -114,11 +138,12 @@ describe('CheckoutAuthPanel', () => {
     authApi.verifyRegisterWithCode.mockRejectedValueOnce({ response: { status: 400, data: { message: 'Incorrect verification code' } } })
     render(<CheckoutAuthPanel />)
     await submitPhone()
+    authApi.checkOtpCode.mockResolvedValueOnce(undefined) // an older server cannot check it earlier
     await code('000000')
     fireEvent.change(await screen.findByLabelText('Full name'), { target: { value: 'Sana Khan' } })
     fireEvent.change(screen.getByLabelText('New PIN digit 1 of 4'), { target: { value: '4826' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Create account/ })) })
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Incorrect verification code'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Incorrect verification code'))
     expect(await screen.findByLabelText('Code digit 1 of 6')).toHaveValue('')
   })
 
@@ -127,8 +152,10 @@ describe('CheckoutAuthPanel', () => {
     authApi.sendOtp.mockResolvedValue({ data: { phone: '+923001230009', mode: 'bypass' } })
     render(<CheckoutAuthPanel />)
     await submitPhone()
+    authApi.checkOtpCode.mockResolvedValueOnce(undefined)
+    jest.spyOn(console, 'error').mockImplementation(() => undefined)
     await code('999999')
-    expect(toast.error).toHaveBeenCalledWith('Invalid OTP. Please try again.')
+    expect(screen.getByRole('alert')).toHaveTextContent(/Wrong code/)
     expect(screen.queryByLabelText('Full name')).toBeNull()
   })
 
@@ -140,7 +167,7 @@ describe('CheckoutAuthPanel', () => {
     await submitPhone()
     const el = await screen.findByLabelText('PIN digit 1 of 4')
   await act(async () => { fireEvent.change(el, { target: { value: '0000' } }) })
-    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Incorrect PIN'))
     await act(async () => { fireEvent.change(screen.getByLabelText('PIN digit 1 of 4'), { target: { value: '4826' } }) })
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/orders'))
   })

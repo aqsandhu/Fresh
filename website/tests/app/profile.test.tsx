@@ -29,7 +29,7 @@ const { authApi, addressesApi } = require('@/lib/api')
 const toast = require('react-hot-toast').default
 
 beforeEach(() => {
-  Object.assign(mockAuth, { user: { id: 'u1', name: 'Ali', phone: '03451230001', email: '' }, isAuthenticated: true, hasHydrated: true, logout: jest.fn() })
+  Object.assign(mockAuth, { user: { id: 'u1', name: 'Ali', phone: '03451230001', email: '' }, isAuthenticated: true, hasHydrated: true, logout: jest.fn(), setUser: jest.fn() })
   authApi.getProfile.mockResolvedValue({ data: { id: 'u1', full_name: 'Ali Raza', phone: '03451230001', email: 'ali@x.pk' } })
   authApi.updateProfile.mockResolvedValue({})
   addressesApi.getAll.mockResolvedValue([{ id: 'a1', address_type: 'home', written_address: 'House 5', area_name: 'Model Town', city: 'Gujrat', is_default: true }])
@@ -53,6 +53,17 @@ describe('ProfilePage', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Save/ })) })
     expect(authApi.updateProfile).toHaveBeenCalledWith({ full_name: 'Ali R.', email: '' })
     expect(toast.success).toHaveBeenCalledWith('Profile updated successfully!')
+    // The header and checkout show the new name too.
+    expect(mockAuth.setUser).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1', name: 'Ali R.' }))
+  })
+
+  it('an empty name is not saved', async () => {
+    render(<ProfilePage />)
+    await screen.findAllByText('Ali Raza')
+    fireEvent.click(screen.getByRole('button', { name: /Edit/ }))
+    fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: '   ' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Save/ })) })
+    expect(authApi.updateProfile).not.toHaveBeenCalled()
   })
 
   it('a refused update shows the server\'s reason (I20)', async () => {
@@ -87,11 +98,12 @@ describe('ProfilePage', () => {
     expect(mockAuth.logout).toHaveBeenCalled()
   })
 
-  it('log out', async () => {
+  it('log out keeps the number for the PIN next time (only "another number" forgets it)', async () => {
     render(<ProfilePage />)
     await screen.findAllByText('Ali Raza')
     fireEvent.click(screen.getByRole('button', { name: /Logout/ }))
     expect(mockAuth.logout).toHaveBeenCalled()
     expect(toast.success).toHaveBeenCalledWith('Logged out successfully!')
+    expect(localStorage.removeItem).not.toHaveBeenCalledWith('freshbazar-last-phone')
   })
 })

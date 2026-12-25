@@ -56,15 +56,8 @@ export default function OrderPlacedDialog({
             )}
           </p>
         )}
-        <div className="flex flex-col sm:flex-row gap-3 mt-6">
-          <Button
-            variant="outline"
-            fullWidth
-            onClick={() => router.push('/products')}
-          >
-            <ShoppingBag className="w-4 h-4 mr-2" />
-            Continue Shopping
-          </Button>
+        {/* One under the other: side by side the words did not fit. */}
+        <div className="flex flex-col gap-3 mt-6">
           <Button
             fullWidth
             onClick={() =>
@@ -73,6 +66,14 @@ export default function OrderPlacedDialog({
           >
             View Order
             <ArrowRight className="w-4 h-4 ml-2" />
+          </Button>
+          <Button
+            variant="outline"
+            fullWidth
+            onClick={() => router.push('/products')}
+          >
+            <ShoppingBag className="w-4 h-4 mr-2" />
+            Continue Shopping
           </Button>
         </div>
       </m.div>
