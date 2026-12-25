@@ -297,7 +297,7 @@ export interface RiderTask {
 export type NotificationType =
   | 'order_placed' | 'order_confirmed' | 'order_ready' | 'out_for_delivery' | 'delivered' | 'cancelled'
   | 'payment_received' | 'rider_assigned' | 'call_request' | 'promotion' | 'system'
-  | 'order_amount_updated' | 'reconciliation_alert';
+  | 'order_amount_updated' | 'reconciliation_alert' | 'job_failed';
 
 export interface Notification {
   id: string;

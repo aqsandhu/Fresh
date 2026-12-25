@@ -25,7 +25,8 @@ export function resetJobAlerts(): void {
   lastAlert.clear();
 }
 
-export async function reportJobFailure(job: string, label: string, err: unknown): Promise<boolean> {
+/** `bell`: the words for the owner when "it will try again on its next run" is not true of this failure. */
+export async function reportJobFailure(job: string, label: string, err: unknown, bell?: { title: string; message: string }): Promise<boolean> {
   const message = (err as Error)?.message || String(err);
   logger.error(`${label} failed`, { job, error: message });
   recordJobFailure(job);
@@ -44,7 +45,11 @@ export async function reportJobFailure(job: string, label: string, err: unknown)
     for (const s of supers.rows) {
       await query(
         `INSERT INTO notifications (user_id, type, title, message) VALUES ($1, 'job_failed', $2, $3)`,
-        [s.id, `${label} did not run`, `${label} failed: ${message.slice(0, 300)}. It will try again on its next run; if this keeps happening, the checks are not being done.`]
+        [
+          s.id,
+          bell?.title.slice(0, 200) ?? `${label} did not run`,
+          bell?.message ?? `${label} failed: ${message.slice(0, 300)}. It will try again on its next run; if this keeps happening, the checks are not being done.`,
+        ]
       );
     }
     emitToSuperAdmins('job:failed', { job, label, message: message.slice(0, 300), at: new Date().toISOString() });

@@ -46,9 +46,11 @@ CREATE INDEX idx_audit_logs_action ON audit_logs(action);
 */
 // ============================================================================
 
+import net from 'net';
 import { Request, Response, NextFunction } from 'express';
 import { query } from '../config/database';
 import logger from '../utils/logger';
+import { reportJobFailure } from '../utils/jobAlerts';
 
 /**
  * Audit log entry structure
@@ -67,9 +69,35 @@ export interface AuditLogEntry {
   ip: string | null;
   userAgent?: string;
   timestamp: string;
-  status: 'success' | 'failed';
+  /** 'unknown' = the connection ended and no answer was ever given. */
+  status: 'success' | 'failed' | 'unknown';
   errorMessage?: string;
 }
+
+/**
+ * The record id in a path segment, in the one form ids are stored in. Postgres
+ * also reads a uuid in capitals, percent-encoded, without hyphens or in braces,
+ * so such a request changes the record — it must be logged under its real id.
+ */
+const recordId = (segment: string): string | undefined => {
+  let s = segment;
+  try {
+    s = decodeURIComponent(segment);
+  } catch {
+    /* not encoded text */
+  }
+  s = s.trim().toLowerCase();
+  if (/^\d+$/.test(s)) return s;
+  const hex = s.replace(/^\{|\}$/g, '').replace(/-/g, '');
+  if (!/^[0-9a-f]{32}$/.test(hex)) return undefined;
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+};
+
+/** An address INET accepts, or null: a wrong one would lose the whole entry. */
+const cleanIp = (raw: unknown): string | null => {
+  const ip = String(raw ?? '').split(',')[0].trim().split('%')[0];
+  return net.isIP(ip) ? ip : null;
+};
 
 /**
  * Extract resource name and ID from request path
@@ -85,17 +113,17 @@ const extractResourceInfo = (req: Request): { resource: string; resourceId?: str
   // an old value. Parse the path itself instead.
   const path: string = String(req.path || req.route?.path || '');
   const segments: string[] = path.split('/').filter(Boolean);
-  const isId = (s: string) => /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(s) || /^\d+$/.test(s);
+  const isId = (seg: string) => recordId(seg) !== undefined;
 
   const adminIndex = segments.indexOf('admin');
   const named = (adminIndex === -1 ? segments : segments.slice(adminIndex + 1))
-    .filter((s) => s !== 'api' && !s.startsWith(':'));
-  const resource = named.find((s) => !isId(s)) || 'unknown';
+    .filter((seg) => seg !== 'api' && !seg.startsWith(':'));
+  const names = named.filter((seg) => !isId(seg));
+  // /admin/roles/users/<id> is a staff account, not a role.
+  const resource = (names[0] === 'roles' && names[1] === 'users' ? 'users' : names[0]) || 'unknown';
 
-  const paramValues = Object.values(req.params || {}) as unknown[];
-  const resourceId =
-    (paramValues.find((v) => typeof v === 'string' && isId(v)) as string | undefined) ||
-    segments.find(isId);
+  const paramValues = Object.values(req.params || {}).filter((v): v is string => typeof v === 'string');
+  const resourceId = [...paramValues, ...segments].map(recordId).find((v) => v !== undefined);
 
   return { resource, resourceId };
 };
@@ -109,75 +137,143 @@ const buildActionName = (req: Request): string => {
   return `${method} ${path}`;
 };
 
-/**
- * Sanitize sensitive data before logging
- * Removes passwords, tokens, secrets, etc.
- */
-const sanitizeData = (data: unknown): unknown => {
-  if (!data || typeof data !== 'object') return data;
-
-  const sensitiveKeys = [
-    'password', 'password_hash', 'token', 'secret', 'api_key',
-    'authorization', 'cookie', 'credit_card', 'cnic', 'bank_account',
-    'otp',
-  ];
-  // Exact-match keys: "pin" as a substring would also redact e.g.
-  // "shipping_address", so PIN-shaped keys are matched whole.
-  const exactSensitiveKeys = new Set([
-    'pin', 'new_pin', 'old_pin', 'current_pin', 'confirm_pin', 'pin_hash', 'pin_code',
-  ]);
-
-  if (Array.isArray(data)) {
-    return data.map(sanitizeData);
-  }
-
-  const sanitized: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) {
-    const lowerKey = key.toLowerCase();
-    if (exactSensitiveKeys.has(lowerKey) || sensitiveKeys.some((sk) => lowerKey.includes(sk))) {
-      sanitized[key] = '[REDACTED]';
-    } else if (typeof value === 'object' && value !== null) {
-      sanitized[key] = sanitizeData(value);
-    } else {
-      sanitized[key] = value;
-    }
-  }
-  return sanitized;
+// Never stored. Compared with the letters and digits of the key only, so
+// new_pin, newPin and new-pin are one name.
+const SECRET_PARTS = [
+  'password', 'passwd', 'token', 'secret', 'apikey', 'privatekey', 'authorization', 'cookie',
+  'creditcard', 'cardnumber', 'cvv', 'cnic', 'bankaccount', 'otp', 'pinhash', 'codehash', 'verificationcode',
+];
+// "pin" inside a word would also hide e.g. "shipping_address", so PIN names are matched whole.
+const SECRET_KEYS = new Set(['pin', 'newpin', 'oldpin', 'currentpin', 'confirmpin', 'pincode', 'iban', 'accountnumber']);
+const isSecretKey = (key: string): boolean => {
+  const k = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return SECRET_KEYS.has(k) || SECRET_PARTS.some((part) => k.includes(part));
 };
 
 /**
- * Write audit log entry to database
+ * Text Postgres can store in jsonb. U+0000 and half of a two-part character
+ * make the insert fail, and a request carrying one in ANY field was then
+ * carried out but left no trace in the audit log.
  */
-const writeAuditLog = async (entry: AuditLogEntry): Promise<void> => {
-  try {
-    await query(
-      `INSERT INTO audit_logs
+const storableText = (s: string): string =>
+  s
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u0000/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+
+/** Deeper than any real form; thousands of levels would end the process or the insert. */
+const MAX_DEPTH = 12;
+
+/** A copy for the log: no passwords, PINs or codes, and nothing Postgres refuses. */
+const sanitizeData = (data: unknown, depth = 0): unknown => {
+  if (typeof data === 'string') return storableText(data);
+  if (!data || typeof data !== 'object') return data;
+  if (data instanceof Date) return Number.isNaN(data.getTime()) ? null : data.toISOString();
+  if (depth >= MAX_DEPTH) return '[TOO DEEP]';
+  if (Array.isArray(data)) return data.map((v) => sanitizeData(v, depth + 1));
+
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [
+      storableText(key),
+      isSecretKey(key) ? '[REDACTED]' : sanitizeData(value, depth + 1),
+    ])
+  );
+};
+
+export const auditJson = (data: unknown): string | null => JSON.stringify(sanitizeData(data)) ?? null;
+
+const INSERT_SQL = `INSERT INTO audit_logs
          (action, admin_id, admin_email, resource, resource_id,
           old_data, new_data, ip_address, user_agent, status, error_message)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-      [
-        entry.action,
-        entry.adminId,
-        entry.adminEmail || null,
-        entry.resource,
-        entry.resourceId || null,
-        entry.oldData ? JSON.stringify(sanitizeData(entry.oldData)) : null,
-        entry.newData ? JSON.stringify(sanitizeData(entry.newData)) : null,
-        entry.ip || null,
-        entry.userAgent || null,
-        entry.status,
-        entry.errorMessage || null,
-      ]
-    );
-  } catch (dbError) {
-    // Audit logging failure must NOT break the main request
-    logger.error('Failed to write audit log (non-fatal)', {
-      error: dbError,
-      action: entry.action,
-      adminId: entry.adminId,
-    });
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`;
+
+const cut = (s: string | undefined | null, max: number): string | null => (s ? storableText(s).slice(0, max) : null);
+
+/** The same action, without the parts whose content could be what the database refused. */
+const bareRow = (row: unknown[]): unknown[] =>
+  row.map((v, i) => (i === 5 || i === 6 || i === 7 || i === 8 ? null : i === 10 ? 'Details could not be stored' : v));
+
+const RETRY_AFTER_MS = [500, 3000];
+
+/**
+ * Write audit log entry to database. A failure never breaks the request it
+ * describes, and never passes unnoticed: it is tried again, then without its
+ * details, and if nothing can be stored the entry goes to the server log and
+ * the super admins are told (at most every few hours).
+ */
+const writeAuditLog = async (entry: AuditLogEntry): Promise<void> => {
+  const row: unknown[] = [
+    cut(entry.action, 255) || 'unknown',
+    entry.adminId,
+    cut(entry.adminEmail, 255),
+    cut(entry.resource, 100) || 'unknown',
+    cut(entry.resourceId, 255),
+    entry.oldData ? auditJson(entry.oldData) : null,
+    entry.newData ? auditJson(entry.newData) : null,
+    entry.ip,
+    cut(entry.userAgent, 1000),
+    entry.status,
+    cut(entry.errorMessage, 2000),
+  ];
+  let failure: unknown;
+  for (const wait of [0, ...RETRY_AFTER_MS]) {
+    if (wait) await new Promise((r) => { setTimeout(r, wait).unref?.(); });
+    try {
+      await query(INSERT_SQL, row);
+      return;
+    } catch (err) {
+      failure = err;
+      // Class 22 / 23: the content is what the database refuses; waiting won't help.
+      if (/^2[23]/.test(String((err as { code?: string })?.code ?? ''))) break;
+    }
   }
+  const stored = await query(INSERT_SQL, bareRow(row)).then(() => true, () => false);
+  logger.error('Audit log entry could not be stored', {
+    error: (failure as Error)?.message, storedWithoutDetails: stored,
+    action: row[0], adminId: row[1], resourceId: row[4], old: row[5], new: row[6], status: row[9],
+  });
+  await reportJobFailure('audit_log', 'Audit log', failure, {
+    title: 'A staff action was not recorded',
+    message: `The record of "${row[0]}" by ${row[2] ?? 'an admin'} could not be saved${stored ? ' in full' : ''}. The action itself was carried out. If this repeats, have the server checked.`,
+  });
 };
+
+/** What the staff member sent: known only after the form is read, so taken at the end. */
+const sentData = (req: Request, before: unknown): unknown => {
+  const filled = (v: unknown) => Boolean(v && typeof v === 'object' && Object.keys(v).length > 0);
+  const body = filled(req.body) ? req.body : before;
+  const grouped = req.files && !Array.isArray(req.files) ? Object.values(req.files).flat() : (req.files as Express.Multer.File[] | undefined) ?? [];
+  const files = [...grouped, ...(req.file ? [req.file] : [])].map((f) => f.url || f.originalname);
+  return files.length ? { ...(body as object | undefined), uploaded_files: files } : body;
+};
+
+/** Record name in the path → its table, for keeping the values from before the change. */
+const OLD_VALUE_TABLES: Record<string, string> = {
+  orders: 'orders',
+  products: 'products',
+  riders: 'riders',
+  categories: 'categories',
+  'atta-requests': 'atta_requests',
+  cities: 'service_cities',
+  articles: 'articles',
+  coupons: 'coupons',
+  restaurants: 'restaurants',
+  workers: 'workers',
+  shareholders: 'shareholders',
+  baskets: 'baskets',
+  'delivery-zones': 'delivery_zones',
+  'service-areas': 'service_areas',
+  complaints: 'complaints',
+  reviews: 'reviews',
+  tips: 'user_tips',
+  ocp: 'order_collection_points',
+  roles: 'admin_roles',
+  users: 'users',
+  // Customers are left out on purpose: deleting one must not keep a copy here.
+};
+
+/** Long enough for any handler still working after the connection was cut. */
+const LOST_CONNECTION_MS = 60_000;
 
 /**
  * Middleware factory that creates an audit logging middleware.
@@ -202,49 +298,56 @@ export const auditLogger = (options?: { optional?: boolean }) => {
       return next();
     }
 
+    // /admin/roles/* passes the admin router first and its own router after:
+    // one action, one entry.
+    const seen = req as Request & { auditStarted?: boolean };
+    if (seen.auditStarted) return next();
+    seen.auditStarted = true;
+
     // Capture request data before processing
     const action = buildActionName(req);
     const { resource, resourceId } = extractResourceInfo(req);
     const adminId = req.user?.id || null;
     const adminEmail = req.user?.full_name || req.user?.phone || 'unknown';
-    const ip = (req.ip || req.headers['x-forwarded-for'] || null) as string | null;
+    const ip = cleanIp(req.ip || req.headers['x-forwarded-for']);
     const userAgent = req.headers['user-agent'];
-    const newData = req.body;
+    const bodyBefore = req.body;
 
-    // For PUT/PATCH, try to fetch old data before the change
+    // The record as it is before the change (or before it is deleted).
     let oldData: unknown = null;
-    if (['PUT', 'PATCH'].includes(req.method) && resourceId) {
+    const tableName = Object.prototype.hasOwnProperty.call(OLD_VALUE_TABLES, resource) ? OLD_VALUE_TABLES[resource] : undefined;
+    if (resourceId && tableName) {
       try {
-        const tableMap: Record<string, string> = {
-          orders: 'orders',
-          products: 'products',
-          riders: 'riders',
-          categories: 'categories',
-          'atta-requests': 'atta_requests',
-          cities: 'service_cities',
-        };
-
-        const tableName = tableMap[resource];
-        if (tableName) {
-          const oldResult = await query(
-            `SELECT * FROM ${tableName} WHERE id = $1 LIMIT 1`,
-            [resourceId]
-          );
-          if (oldResult.rows.length > 0) {
-            oldData = oldResult.rows[0];
-          }
-        }
+        oldData = (await query(`SELECT * FROM ${tableName} WHERE id = $1 LIMIT 1`, [resourceId])).rows[0] ?? null;
       } catch (fetchError) {
         // Non-fatal: continue without old data
-        logger.debug('Could not fetch old data for audit log', { resource, resourceId, error: fetchError });
+        logger.warn('Could not read the old values for the audit log', { resource, resourceId, error: (fetchError as Error)?.message });
       }
     }
 
-    // Capture response status by intercepting res.end / res.json
-    const originalJson = res.json.bind(res);
-    let responseStatus: 'success' | 'failed' = 'success';
+    let responseStatus: AuditLogEntry['status'] = 'success';
     let errorMessage: string | undefined;
+    let written = false;
 
+    const write = () => {
+      if (written) return;
+      written = true;
+      if (responseStatus === 'success' && res.statusCode >= 400) {
+        responseStatus = 'failed';
+        errorMessage = `HTTP ${res.statusCode}`;
+      }
+      // Built inside the promise, so nothing in it can break the request.
+      Promise.resolve()
+        .then(() => writeAuditLog({
+          action, adminId, adminEmail, resource, resourceId, oldData,
+          newData: sentData(req, bodyBefore),
+          ip, userAgent, timestamp: new Date().toISOString(), status: responseStatus, errorMessage,
+        }))
+        .catch((err) => logger.error('Audit log write failed', { error: (err as Error)?.message, action }));
+    };
+
+    // Capture response status by intercepting res.json
+    const originalJson = res.json.bind(res);
     res.json = function (body: unknown) {
       // Check response for failure indicators
       const b = (body && typeof body === 'object' ? body : {}) as { success?: unknown; message?: unknown };
@@ -252,31 +355,22 @@ export const auditLogger = (options?: { optional?: boolean }) => {
         responseStatus = 'failed';
         errorMessage = (typeof b.message === 'string' && b.message) || `HTTP ${res.statusCode}`;
       }
-      return originalJson(body);
+      const sent = originalJson(body);
+      // The handler has answered. Not left to 'finish': that never comes when
+      // the sender cut the connection, and the change was then not recorded.
+      write();
+      return sent;
     };
 
-    // Continue with request processing
-    // We use res.on('finish') to log after response is sent
-    res.on('finish', () => {
-      const entry: AuditLogEntry = {
-        action,
-        adminId,
-        adminEmail,
-        resource,
-        resourceId,
-        oldData,
-        newData: sanitizeData(newData),
-        ip,
-        userAgent,
-        timestamp: new Date().toISOString(),
-        status: responseStatus,
-        errorMessage,
-      };
-
-      // Write audit log asynchronously (don't block)
-      writeAuditLog(entry).catch((err) => {
-        logger.error('Audit log write failed', { error: err, action });
-      });
+    res.on('finish', write);
+    res.on('close', () => {
+      if (written) return;
+      setTimeout(() => {
+        if (written) return;
+        responseStatus = 'unknown';
+        errorMessage = 'The connection was cut before an answer';
+        write();
+      }, LOST_CONNECTION_MS).unref?.();
     });
 
     next();
@@ -305,9 +399,9 @@ export const logAdminAction = async (params: {
     adminEmail: params.adminEmail,
     resource: params.resource,
     resourceId: params.resourceId,
-    oldData: params.oldData ? sanitizeData(params.oldData) : undefined,
-    newData: params.newData ? sanitizeData(params.newData) : undefined,
-    ip: params.ip || null,
+    oldData: params.oldData,
+    newData: params.newData,
+    ip: cleanIp(params.ip),
     timestamp: new Date().toISOString(),
     status: params.status || 'success',
     errorMessage: params.errorMessage,

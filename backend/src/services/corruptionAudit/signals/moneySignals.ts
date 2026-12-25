@@ -6,6 +6,16 @@ import { BUSINESS_TZ } from '../../../utils/businessTime';
 import { type AuditCtx, num, r0, r2, pct, rs, median, cleanLabel, win, upTo, day, city } from '../evidenceKit';
 import { strengthOf } from '../scoring';
 
+/**
+ * An edit that really lowered ('<') or raised ('>') a price. The form sends
+ * every price with every save, so a price in the new values alone proves nothing.
+ */
+export const priceMoved = (direction: '<' | '>') => `EXISTS (
+              SELECT 1 FROM jsonb_each_text(CASE WHEN jsonb_typeof(a.new_data) = 'object' THEN a.new_data ELSE '{}'::jsonb END) n
+               WHERE n.key LIKE '%price%' AND n.key NOT IN ('compare_at_price', 'cost_price')
+                 AND CASE WHEN n.value ~ '^[0-9]+(\\.[0-9]+)?$' AND a.old_data->>n.key ~ '^[0-9]+(\\.[0-9]+)?$'
+                          THEN n.value::numeric ${direction} (a.old_data->>n.key)::numeric ELSE FALSE END)`;
+
 export async function expensesAndPayroll(ctx: AuditCtx): Promise<void> {
   const { P, dataGaps, totals, safe, tok, signal, isAdmin, act } = ctx;
 
@@ -242,7 +252,7 @@ export async function priceDips(ctx: AuditCtx): Promise<void> {
         `SELECT a.admin_id, a.created_at FROM audit_logs a
           WHERE a.status = 'success' AND a.admin_id IS NOT NULL
             AND (a.resource_id = $1 OR a.action LIKE '%/products/' || $1 || '%')
-            AND a.action LIKE 'PUT%' AND a.new_data::text LIKE '%price%'
+            AND a.action LIKE 'PUT%' AND ${priceMoved('<')}
             AND a.created_at <= $2::timestamptz AND a.created_at > $2::timestamptz - INTERVAL '36 hours'
           ORDER BY a.created_at DESC LIMIT 1`,
         [dip.productId, first]
@@ -255,7 +265,7 @@ export async function priceDips(ctx: AuditCtx): Promise<void> {
       }
       const back = await query(
         `SELECT 1 FROM audit_logs a
-          WHERE a.status = 'success' AND a.admin_id = $3 AND a.action LIKE 'PUT%' AND a.new_data::text LIKE '%price%'
+          WHERE a.status = 'success' AND a.admin_id = $3 AND a.action LIKE 'PUT%' AND ${priceMoved('>')}
             AND (a.resource_id = $1 OR a.action LIKE '%/products/' || $1 || '%')
             AND a.created_at > $2::timestamptz AND a.created_at < $2::timestamptz + INTERVAL '72 hours' LIMIT 1`,
         [dip.productId, first, actor]

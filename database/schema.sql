@@ -73,12 +73,12 @@ CREATE TYPE task_status AS ENUM ('assigned', 'in_progress', 'completed', 'cancel
 -- Notification types
 -- 'order_amount_updated' + 'reconciliation_alert' are emitted by the backend
 -- (admin variable-weight adjustment, finance reconciliation) — added by
--- migration 48 for existing databases.
+-- migration 48 for existing databases; 'job_failed' by migration 84.
 CREATE TYPE notification_type AS ENUM (
     'order_placed', 'order_confirmed', 'order_ready', 'out_for_delivery',
     'delivered', 'cancelled', 'payment_received', 'rider_assigned',
     'call_request', 'promotion', 'system',
-    'order_amount_updated', 'reconciliation_alert'
+    'order_amount_updated', 'reconciliation_alert', 'job_failed'
 );
 
 -- Time slot types
