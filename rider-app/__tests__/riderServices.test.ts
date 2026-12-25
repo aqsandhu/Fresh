@@ -56,7 +56,7 @@ describe('auth service', () => {
     await authService.updateLocation(32.1, 74.2, 10);
     await authService.registerPushToken('tok');
     expect(mockApi.put.mock.calls.map((c) => c[0])).toEqual(['/rider/status', '/rider/location', '/rider/fcm-token']);
-    expect(mockApi.put.mock.calls[0][1]).toEqual({ status: 'available' });
+    expect(mockApi.put.mock.calls[0][1]).toEqual({ status: 'available', heartbeat: true });
     mockApi.put.mockResolvedValue({ success: false, message: 'Not verified' });
     await expect(authService.updateDutyStatus(false)).rejects.toThrow('Not verified');
     await expect(authService.updateLocation(0, 0)).rejects.toThrow();

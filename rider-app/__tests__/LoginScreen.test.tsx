@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 
 // BrandLogo fetches the brand image over the network — stub it.
 jest.mock('../src/components/BrandLogo', () => ({
@@ -34,23 +34,25 @@ describe('Rider LoginScreen', () => {
     mockIsAvailable.mockReset().mockResolvedValue(false);
   });
 
-  // Forgotten password by one-time code (Dec 2026): the link exists only
-  // while the server can send a real WhatsApp / SMS code.
+  // The link is always there (Dec 2026): by one-time code while the server can
+  // send one, otherwise the same screen asks the office for a new password.
   describe('"Forgot password?"', () => {
     const navigation = { navigate: jest.fn(), setParams: jest.fn() } as never;
 
-    it('is hidden while the code service is off (today: OTP bypass)', async () => {
-      const { queryByTestId } = render(<LoginScreen navigation={navigation} />);
+    it('is offered while codes are off too — the office is asked instead', async () => {
+      const { getByTestId } = render(<LoginScreen navigation={navigation} />);
       await waitFor(() => expect(mockIsAvailable).toHaveBeenCalled());
-      expect(queryByTestId('login-forgot')).toBeNull();
+      fireEvent.press(getByTestId('login-forgot'));
+      expect((navigation as { navigate: jest.Mock }).navigate).toHaveBeenLastCalledWith('ForgotPassword', { phone: '', byCode: false });
     });
 
-    it('appears when the server can send codes, and carries the typed number over', async () => {
+    it('uses codes when the server can send them, and carries the typed number over', async () => {
       mockIsAvailable.mockResolvedValue(true);
-      const { findByTestId, getByTestId } = render(<LoginScreen navigation={navigation} />);
+      const { getByTestId } = render(<LoginScreen navigation={navigation} />);
       fireEvent.changeText(getByTestId('login-phone'), '03001234567');
-      fireEvent.press(await findByTestId('login-forgot'));
-      expect((navigation as { navigate: jest.Mock }).navigate).toHaveBeenCalledWith('ForgotPassword', { phone: '03001234567' });
+      await act(async () => undefined);
+      fireEvent.press(getByTestId('login-forgot'));
+      expect((navigation as { navigate: jest.Mock }).navigate).toHaveBeenLastCalledWith('ForgotPassword', { phone: '03001234567', byCode: true });
     });
 
     it('after a reset the sign-in screen says the password was changed', async () => {

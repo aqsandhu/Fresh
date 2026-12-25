@@ -88,7 +88,7 @@ describe('switched off unless a real code can be sent', () => {
     process.env.WHATSAPP_PHONE_NUMBER_ID = '1234567890';
 
     const options = await request(app).get('/api/rider/auth-options');
-    expect(options.body.data).toEqual({ passwordResetByCode: false });
+    expect(options.body.data).toEqual({ passwordResetByCode: false, passwordResetByOffice: true });
 
     const start = await request(app).post('/api/rider/forgot-password/start').send({ phone: PHONE });
     expect(start.status).toBe(503);

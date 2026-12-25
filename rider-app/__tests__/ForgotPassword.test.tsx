@@ -162,6 +162,28 @@ describe('ForgotPasswordScreen', () => {
     expect(queryByTestId('forgot-code')).toBeNull();
   });
 
+  it('without codes the office is asked; the screen never says whether the number is a rider', async () => {
+    mockPost.mockResolvedValueOnce({ data: { data: { ok: true } } });
+    const { getByTestId, findByText, queryByTestId } = render(
+      <ForgotPasswordScreen navigation={navigation as never} route={{ key: 'k', name: 'ForgotPassword', params: { phone: '0300-1234567', byCode: false } } as never} />
+    );
+    fireEvent.press(getByTestId('forgot-send'));
+    expect(await findByText(/If 0300-1234567 is a rider account, the office has been told/)).toBeTruthy();
+    expect(mockPost).toHaveBeenCalledWith('/rider/forgot-password/request', { phone: '03001234567' });
+    expect(queryByTestId('forgot-code')).toBeNull();
+    fireEvent.press(getByTestId('forgot-office-done'));
+    expect(navigation.navigate).toHaveBeenCalledWith('Login');
+  });
+
+  it('no internet while asking the office: says so and can be tried again', async () => {
+    mockPost.mockRejectedValueOnce(axiosError(null));
+    const { getByTestId, findByText } = screen('03001234567');
+    fireEvent.press(getByTestId('forgot-ask-office')); // codes on, but none arrived
+    fireEvent.press(getByTestId('forgot-send'));
+    expect(await findByText('Check your internet connection')).toBeTruthy();
+    expect(getByTestId('forgot-send')).toBeTruthy();
+  });
+
   it('Back on step 1 returns to sign-in', () => {
     const { getByTestId } = screen();
     fireEvent.press(getByTestId('forgot-back'));
