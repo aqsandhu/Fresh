@@ -43,6 +43,10 @@ CREATE INDEX IF NOT EXISTS idx_articles_public
   ON articles (published_at DESC) WHERE status = 'published';
 CREATE INDEX IF NOT EXISTS idx_articles_city ON articles (city_id, updated_at DESC);
 
+-- RLS like every other table (migration 76 also installs a trigger for this,
+-- but Supabase may refuse event triggers). The backend, as owner, is unaffected.
+ALTER TABLE articles ENABLE ROW LEVEL SECURITY;
+
 COMMENT ON TABLE articles IS 'Info pages, blog posts and offers for the website and the customer app. Body is plain text, never HTML.';
 
 INSERT INTO permissions (code, description, category) VALUES
