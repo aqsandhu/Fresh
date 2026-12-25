@@ -258,11 +258,41 @@ suite('real database — a rider entry sent again', () => {
     expect(heard[0]).toMatchObject({ orderNumber: number, riderName: 'Sync Rider 1', cashAmount: 600 });
     socket.disconnect();
 
-    // someone else's task is not touched; the report itself is still kept
-    expect((await api('POST', '/rider/sync-issues', r2.token, { ...issue, entry_id: `${entry}b` })).status).toBe(201);
+    // a task that was never this rider's, or none at all: answered (the phone stops), nothing kept
+    const none = { status: 200, data: { alreadyDone: true, recorded: false } };
+    expect(await api('POST', '/rider/sync-issues', r2.token, { ...issue, entry_id: `${entry}b` })).toMatchObject(none);
     expect(await one(`select notes from rider_tasks where id = $1`, [task])).toBe(notes);
-    expect((await api('POST', '/rider/sync-issues', r1.token, { entry_id: `${entry}c`, action: 'deliver', task_id: 'not-an-id', reason: 'x' })).status).toBe(201);
+    expect(await api('POST', '/rider/sync-issues', r1.token, { entry_id: `${entry}c`, action: 'deliver', task_id: 'not-an-id', reason: 'x', reference: number })).toMatchObject(none);
+    expect(await api('POST', '/rider/sync-issues', r1.token, { entry_id: `${entry}d`, action: 'deliver', reason: 'x', reference: number })).toMatchObject(none);
+    expect(Number(await one(`select count(*) from audit_logs where resource = 'rider_sync_issue' and resource_id like $1`, [`${entry}%`]))).toBe(1);
     expect((await api('POST', '/rider/sync-issues', r1.token, { ...issue, action: 'steal' })).status).toBe(422);
     expect((await api('POST', '/rider/sync-issues', customer, issue)).status).toBe(403);
+  });
+
+  it('a refused entry about a cancelled order: the server\'s own order number, text the database can store', async () => {
+    const { orderId, task } = await orderFor(r1.id);
+    const number = await one(`select order_number from orders where id = $1`, [orderId]);
+    await db.query(`update orders set status = 'cancelled' where id = $1`, [orderId]);
+    await db.query(`update rider_tasks set status = 'cancelled' where id = $1`, [task]);
+    const entry = `e2e-${tag}-own`;
+    const sent = await api('POST', '/rider/sync-issues', r1.token, { entry_id: entry, action: 'deliver', task_id: task, reference: 'ORD-SOMEONE-ELSE', reason: 'Order\u0000\nis cancelled', cash_amount: 250 });
+    expect(sent.status).toBe(201);
+    const row = (await db.query(`select error_message, new_data from audit_logs where resource = 'rider_sync_issue' and resource_id = $1`, [entry])).rows[0];
+    expect(row).toMatchObject({ error_message: 'Order is cancelled', new_data: { reference: number, order_id: orderId, cash_amount: 250 } });
+  });
+
+  it('one rider can fill the owner\'s log only so far in a day; the rest is answered, not kept', async () => {
+    const r3 = await makeRider(3);
+    const { task } = await orderFor(r3.id);
+    const send = (n: number) => api('POST', '/rider/sync-issues', r3.token, { entry_id: `flood-${tag}-${n}`, action: 'pickup', task_id: task, reason: `flood ${n}` });
+    const answers: Res[] = [];
+    for (let from = 0; from < 50; from += 10) answers.push(...(await Promise.all(Array.from({ length: 10 }, (_, k) => send(from + k)))));
+    expect(answers.filter((a) => a.status === 201)).toHaveLength(40);
+    expect(answers.filter((a) => a.status === 200 && a.data.alreadyDone && a.data.recorded === false)).toHaveLength(10);
+    expect(Number(await one(`select count(*) from audit_logs where resource = 'rider_sync_issue' and resource_id like $1`, [`flood-${tag}-%`]))).toBe(40);
+    expect((await one(`select notes from rider_tasks where id = $1`, [task])).match(/Not recorded/g)).toHaveLength(40);
+    // another rider is not held up
+    const other = await orderFor(r2.id);
+    expect((await api('POST', '/rider/sync-issues', r2.token, { entry_id: `flood-${tag}-r2`, action: 'pickup', task_id: other.task, reason: 'x' })).status).toBe(201);
   });
 });
