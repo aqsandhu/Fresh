@@ -66,6 +66,8 @@ jest.mock('@store', () => ({
   useAuthStore: () => mockAuth,
 }));
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Alert } from 'react-native';
 import { CheckoutScreen } from '@screens/checkout/CheckoutScreen';
 
 const slot = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -74,8 +76,9 @@ const slot = (id: string, extra: Record<string, unknown> = {}) => ({
 
 const ordersPosted = () => mockApi.post.mock.calls.filter(([url]) => url === '/orders');
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
+  await AsyncStorage.clear();
   mockAuth.isAuthenticated = true;
   mockOrderService.getDeliverySettings.mockResolvedValue({ data: { urgent_charge: 0 } });
   mockOrderService.getDeliverySlots.mockResolvedValue({ success: true, data: [slot('slot-1')] });
@@ -197,6 +200,66 @@ describe('CheckoutScreen', () => {
     const body = ordersPosted()[0][1];
     expect(body.urgent_delivery).toBe('true');
     expect(body.time_slot_id).toBeUndefined();
+  });
+
+  describe('a weak signal: one checkout = one order', () => {
+    const offline = () => Object.assign(new Error('Network Error'), { isAxiosError: true });
+    /** The order is saved but its answer is lost; the server then knows the id. */
+    const answerLost = () => {
+      let saved: any = null;
+      mockApi.post.mockImplementation(async (url: string, body: any) => {
+        if (url !== '/orders') return { data: { data: { cart: { subtotal: 200 } } } };
+        saved = { order: { id: 'ord-1', order_number: 'ORD-77', total_amount: 250, status: 'pending' }, already_placed: true, content_tag: body.content_tag };
+        throw offline();
+      });
+      return async () => ({ data: { data: saved ?? { order: null } } });
+    };
+
+    it('the answer is lost → the order is found and shown, sent only once, the cart emptied', async () => {
+      const screen = await renderReady();
+      mockApi.get.mockImplementation(answerLost());
+      fireEvent.press(await screen.findByText('Place Order'));
+      expect(await screen.findByText('Order placed successfully!')).toBeTruthy();
+      expect(screen.getByText(/one order, not two/)).toBeTruthy();
+      expect(ordersPosted()).toHaveLength(1);
+      expect(mockApi.get).toHaveBeenCalledWith(`/orders/checkout/${ordersPosted()[0][1].checkout_id}`, expect.anything());
+      expect(mockClearCart).toHaveBeenCalledTimes(1);
+    });
+
+    it('cut off completely, the app closed and opened again → pressing again shows that order; a changed cart is asked about', async () => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+      const first = await renderReady();
+      const found = answerLost();
+      mockApi.get.mockRejectedValue(offline());
+      fireEvent.press(await first.findByText('Place Order'));
+      await waitFor(
+        () => expect(mockToast.show).toHaveBeenCalledWith(expect.objectContaining({ text1: expect.stringMatching(/will not get two orders/) })),
+        { timeout: 4000 }
+      );
+      expect(mockClearCart).not.toHaveBeenCalled();
+      first.unmount();
+
+      mockApi.get.mockImplementation(found);
+      const saved = mockCart.items;
+      mockCart.items = [{ ...saved[0], quantity: 5 }];
+      try {
+        const again = await renderReady();
+        fireEvent.press(await again.findByText('Place Order'));
+        await waitFor(() => expect(alert).toHaveBeenCalled());
+        expect(alert.mock.calls[0][1]).toContain('ORD-77');
+        await act(async () => {
+          alert.mock.calls[0][2]!.find((b) => b.text === 'See that order')!.onPress!();
+        });
+        await waitFor(() =>
+          expect(mockNav.navigate).toHaveBeenCalledWith('Main', { screen: 'Orders', params: { screen: 'TrackOrder', params: { orderId: 'ord-1' } } })
+        );
+        expect(ordersPosted()).toHaveLength(1);
+        expect(mockClearCart).not.toHaveBeenCalled();
+      } finally {
+        mockCart.items = saved;
+        alert.mockRestore();
+      }
+    });
   });
 
   it('an empty cart sends the customer back instead of showing checkout', async () => {

@@ -43,6 +43,9 @@ import { cartService, type MyCoupon } from '@services/cart.service';
 import { GuidanceTips } from '@components/common/GuidanceTips';
 import { CHECKOUT_TIPS } from '@/content/guidanceTips';
 import apiClient from '@services/api';
+import { friendlyErrorMessage, isNetworkFailure } from '@/lib/networkErrors';
+import { placeOrderOnce } from '@freshbazar/shared-types';
+import { askPlaceAnother, checkoutLines, lookupOrder, phoneCheckoutStorage, sendOrder } from '@/lib/placeOrder';
 import { useCartStore, useAuthStore } from '@store';
 import { getSlotAvailability } from '@/lib/timeSlots';
 import { formatAddressLine, addressTypeLabel } from '@/lib/addressDisplay';
@@ -82,6 +85,8 @@ export const CheckoutScreen: React.FC = () => {
     id: string;
     orderNumber?: string;
     total?: number;
+    /** An earlier press had already placed it (its answer was lost). */
+    repeat?: boolean;
   } | null>(null);
 
   // Coupon (preview only — the server recomputes it authoritatively at order
@@ -307,20 +312,11 @@ export const CheckoutScreen: React.FC = () => {
     loadTimeSlots(day);
   };
 
-  const syncCartBeforeOrder = async () => {
-    // Atomic replace right before order placement — a mid-loop failure in
-    // the old version could place an order against a half-synced cart.
-    const cityId = await getSelectedCityId();
-    await apiClient.post('/cart/sync', {
-      ...(cityId ? { city_id: cityId } : {}),
-      items: items.map((item) => ({
-        product_id: item.product.id,
-        quantity: item.quantity,
-        unit: item.unit || 'full',
-        quality: item.quality || 'A',
-      })),
+  const openOrder = (orderId: string) =>
+    rootNav.navigate('Main', {
+      screen: 'Orders',
+      params: { screen: 'TrackOrder', params: { orderId } },
     });
-  };
 
   const handlePlaceOrder = async () => {
     if (!urgent && !selectedSlotId) {
@@ -401,8 +397,12 @@ export const CheckoutScreen: React.FC = () => {
 
     setPlacing(true);
     try {
-      await syncCartBeforeOrder();
-
+      const lines = items.map((item) => ({
+        product_id: item.product.id,
+        quantity: item.quantity,
+        unit: item.unit || 'full',
+        quality: item.quality || 'A',
+      }));
       const body: Record<string, string> = {
         address_id: addressIdToUse,
         payment_method: 'cash_on_delivery',
@@ -417,13 +417,29 @@ export const CheckoutScreen: React.FC = () => {
         if (selectedSlotId) body.time_slot_id = selectedSlotId;
       }
 
-      const res = await apiClient.post('/orders', body);
-      const orderData = res.data?.data || res.data;
-      const order = orderData?.order || orderData;
+      // One checkout = one order: pressing again on a weak signal never makes
+      // a second one, and a press whose answer is lost is followed up.
+      const { order, outcome } = await placeOrderOnce({
+        storage: phoneCheckoutStorage,
+        scope: 'customer',
+        content: { ...body, lines: checkoutLines(lines) },
+        // Atomic replace right before order placement — a mid-loop failure in
+        // the old version could place an order against a half-synced cart.
+        prepare: () => apiClient.post('/cart/sync', { ...(cityId ? { city_id: cityId } : {}), items: lines }),
+        send: (ref) => sendOrder({ ...body, ...ref }),
+        lookup: lookupOrder,
+        confirmAnother: askPlaceAnother,
+      });
+      if (outcome === 'previous') {
+        // The customer keeps the earlier order; this cart stays as it is.
+        openOrder(order.id);
+        return;
+      }
 
       setPlacedOrder({
         id: order?.id || '',
-        orderNumber: order?.order_number,
+        orderNumber: order?.order_number ?? undefined,
+        repeat: outcome === 'repeat',
         total: order?.total_amount != null ? parseFloat(String(order.total_amount)) : total,
       });
       setOrderPlaced(true);
@@ -434,7 +450,8 @@ export const CheckoutScreen: React.FC = () => {
         type: 'error',
         text1:
           err?.response?.data?.message ||
-          err?.message ||
+          // "Network Error" / "timeout of 30000ms exceeded" say nothing to a customer.
+          (isNetworkFailure(errCaught) ? friendlyErrorMessage(errCaught) : err?.message) ||
           'Failed to place order. Please try again.',
       });
     } finally {
@@ -901,6 +918,11 @@ export const CheckoutScreen: React.FC = () => {
             </View>
             <Text style={styles.successTitle}>Order placed successfully!</Text>
             <Text style={styles.successSub}>Thank you — your order has been received.</Text>
+            {placedOrder?.repeat && (
+              <Text style={styles.successSub}>
+                Your first press had already gone through, so this is one order, not two.
+              </Text>
+            )}
             {placedOrder?.orderNumber && (
               <Text style={styles.successOrder}>
                 Order #{' '}
@@ -930,13 +952,7 @@ export const CheckoutScreen: React.FC = () => {
                 icon={<MaterialIcons name="arrow-forward" size={16} color={COLORS.white} />}
                 onPress={() => {
                   setOrderPlaced(false);
-                  rootNav.navigate('Main', {
-                    screen: 'Orders',
-                    params: {
-                      screen: 'TrackOrder',
-                      params: { orderId: placedOrder?.id || '' },
-                    },
-                  });
+                  openOrder(placedOrder?.id || '');
                 }}
                 style={{ flex: 1 }}
               />

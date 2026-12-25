@@ -23,6 +23,7 @@ jest.mock('@services/restaurant.service', () => {
       getDelivery: jest.fn(),
       getMe: jest.fn(),
       getTimeSlots: jest.fn(),
+      getCheckoutOrder: jest.fn(),
       placeOrder: jest.fn(),
       uploadFrontImage: jest.fn(),
     },
@@ -131,12 +132,29 @@ describe('RestaurantCheckoutScreen', () => {
   });
 
   it('a refused order keeps the cart and shows why', async () => {
-    mockApi.placeOrder.mockRejectedValue(new Error('Restaurant account is under review'));
+    mockApi.placeOrder.mockRejectedValue(Object.assign(new Error('Restaurant account is under review'), { status: 403 }));
     const screen = await renderReady();
     fireEvent.press(screen.getByText('Tomorrow'));
     fireEvent.press(await screen.findByText('10:00 AM–12:00 PM'));
     fireEvent.press(screen.getByText('Place Order'));
     await waitFor(() => expect(mockToast.show).toHaveBeenCalledWith(expect.objectContaining({ text1: 'Restaurant account is under review' })));
     expect(mockCart.clear).not.toHaveBeenCalled();
+  });
+
+  it('the answer to a placed order is lost → the order is found, not sent twice', async () => {
+    let sent: any;
+    mockApi.placeOrder.mockImplementation(async (_lines: unknown, extras: any) => {
+      sent = extras;
+      throw new TypeError('Network request failed');
+    });
+    mockApi.getCheckoutOrder.mockImplementation(async (id: string) =>
+      id === sent.checkout_id ? { order: { id: 'o1', status: 'pending' }, already_placed: true, content_tag: sent.content_tag } : null
+    );
+    const screen = await renderReady();
+    fireEvent.press(screen.getByText('Tomorrow'));
+    fireEvent.press(await screen.findByText('10:00 AM–12:00 PM'));
+    fireEvent.press(screen.getByText('Place Order'));
+    await waitFor(() => expect(mockCart.clear).toHaveBeenCalled());
+    expect(mockApi.placeOrder).toHaveBeenCalledTimes(1);
   });
 });

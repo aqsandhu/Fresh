@@ -16,6 +16,9 @@ import { DEFAULT_MAP_LAT, DEFAULT_MAP_LNG } from '@/lib/googleMaps'
 import { REQUIRED_LOCATION_ACCURACY_M, getAccuratePosition } from '@/lib/geolocation'
 import GoogleMapPicker from '@/components/checkout/GoogleMapPicker'
 import { pktDateString, pktWallClock } from '@/lib/businessDate'
+import { placeOrderOnce } from '@freshbazar/shared-types'
+import { browserCheckoutStorage, checkoutLines } from '@/lib/placeOrder'
+import { usePreviousOrderDialog } from '@/components/checkout/PreviousOrderDialog'
 
 // Pakistan date, not the browser's own time zone (I10) — same as the
 // customer checkout (C7).
@@ -43,6 +46,7 @@ export default function RestaurantCheckoutPage() {
   const [ready, setReady] = useState(false)
   const [notes, setNotes] = useState('')
   const [placing, setPlacing] = useState(false)
+  const previousOrder = usePreviousOrderDialog()
 
   // Delivery config + slots.
   const [delivery, setDelivery] = useState({ base_charge: 100, free_delivery_threshold: 2000, urgent_charge: 0, urgent_eta: '', slot_cutoff_percent: 60 })
@@ -206,18 +210,32 @@ export default function RestaurantCheckoutPage() {
     if (urgent && !urgentEnabled) return toast.error('Urgent delivery is not available right now')
     setPlacing(true)
     try {
-      await restaurantShopApi.placeOrder(
-        items.map((l) => ({ product_id: l.product.id, quantity: l.quantity, unit: l.unit, quality: l.quality })),
-        {
-          customer_notes: notes.trim() || undefined,
-          time_slot_id: urgent ? null : timeSlotId,
-          requested_delivery_date: urgent ? undefined : localDateStr(selectedDay),
-          urgent_delivery: urgent,
-          address: address.trim() || undefined,
-          ...(coords ? { latitude: coords.lat, longitude: coords.lng } : {}),
-          ...(frontImageUrl ? { front_image_url: frontImageUrl } : {}),
-        }
-      )
+      const lines = items.map((l) => ({ product_id: l.product.id, quantity: l.quantity, unit: l.unit, quality: l.quality }))
+      const what = {
+        customer_notes: notes.trim() || undefined,
+        time_slot_id: urgent ? null : timeSlotId,
+        requested_delivery_date: urgent ? undefined : localDateStr(selectedDay),
+        urgent_delivery: urgent,
+        address: address.trim() || undefined,
+      }
+      // One checkout = one order, however often the button is pressed on a weak signal.
+      const { outcome } = await placeOrderOnce({
+        storage: browserCheckoutStorage,
+        scope: 'restaurant',
+        content: { ...what, lines: checkoutLines(lines) },
+        send: async (ref) => {
+          const order = await restaurantShopApi.placeOrder(lines, {
+            ...what,
+            ...(coords ? { latitude: coords.lat, longitude: coords.lng } : {}),
+            ...(frontImageUrl ? { front_image_url: frontImageUrl } : {}),
+            ...ref,
+          })
+          return { order, already_placed: order.already_placed, content_tag: order.content_tag }
+        },
+        lookup: restaurantShopApi.getCheckoutOrder,
+        confirmAnother: previousOrder.confirmAnother,
+      })
+      if (outcome === 'previous') return router.push('/restaurant/orders')
       clearCart()
       toast.success('Order placed!')
       router.push('/restaurant/orders')
@@ -243,6 +261,7 @@ export default function RestaurantCheckoutPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 py-6 sm:py-8 pb-24">
+      {previousOrder.dialog}
       <div className="container mx-auto px-4 max-w-5xl">
         <h1 className="text-2xl md:text-3xl font-bold text-gray-900 mb-6">Checkout</h1>
 

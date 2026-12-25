@@ -48,7 +48,7 @@ const mockCart: any = {}
 jest.mock('@/store/cartStore', () => ({ useCartStore: () => mockCart, useAuthStore: () => mockAuth }))
 jest.mock('@/lib/api', () => ({
   __esModule: true,
-  default: { post: jest.fn() },
+  default: { post: jest.fn(), get: jest.fn() },
   addressesApi: { getAll: jest.fn() },
   settingsApi: { getDeliverySettings: jest.fn(), getTimeSlots: jest.fn() },
   cartApi: { sync: jest.fn(), applyCoupon: jest.fn(), removeCoupon: jest.fn() },
@@ -61,8 +61,11 @@ import CheckoutPage from '@/app/(shop)/checkout/page'
 const apiMod = require('@/lib/api')
 const toast = require('react-hot-toast').default
 const post = apiMod.default.post as jest.Mock
+const get = apiMod.default.get as jest.Mock
 
 const aloo = { id: 'p1', name: 'Aloo', price: 100, unit: 'kg', image: '/a.jpg' }
+// The shared setup's localStorage stores nothing; the checkout id needs one that does.
+const stored = new Map<string, string>()
 const slots = [
   { id: 's-morning', slot_name: 'Morning', start_time: '08:00:00', end_time: '10:30:00', is_free_delivery_slot: false, available_slots: 5 }, // 80% passed
   { id: 's-noon', slot_name: 'Noon', start_time: '12:00:00', end_time: '15:00:00', is_free_delivery_slot: true, available_slots: 5 },
@@ -71,6 +74,10 @@ const slots = [
 ]
 
 beforeEach(() => {
+  stored.clear()
+  ;(window.localStorage.getItem as jest.Mock).mockImplementation((k: string) => stored.get(k) ?? null)
+  ;(window.localStorage.setItem as jest.Mock).mockImplementation((k: string, v: string) => void stored.set(k, v))
+  ;(window.localStorage.removeItem as jest.Mock).mockImplementation((k: string) => void stored.delete(k))
   mockAuth.isAuthenticated = true
   mockCityId.value = 'city-1'
   Object.assign(mockCart, {
@@ -136,7 +143,12 @@ describe('signed in', () => {
     await ready()
     fireEvent.click(screen.getByRole('button', { name: 'Place Order' }))
     await waitFor(() => expect(placed()).toBeDefined())
-    expect(placed()).toEqual({ address_id: 'a1', payment_method: 'cash_on_delivery', customer_notes: '', city_id: 'city-1', time_slot_id: 's-noon' })
+    expect(placed()).toEqual({
+      address_id: 'a1', payment_method: 'cash_on_delivery', customer_notes: '', city_id: 'city-1', time_slot_id: 's-noon',
+      // One checkout = one order: its own id travels with it.
+      checkout_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/), content_tag: expect.any(String),
+    })
+    expect(stored.size).toBe(0)
     expect(await screen.findByText('Order placed successfully!')).toBeInTheDocument()
     expect(screen.getByText('ORD-501')).toBeInTheDocument()
     expect(mockCart.clearCart).toHaveBeenCalled()
@@ -219,5 +231,56 @@ describe('signed in', () => {
     await waitFor(() => expect(within(screen.getAllByText('FULL')[0].closest('label') as HTMLElement).getByRole('radio')).toBeDisabled())
     fireEvent.click(screen.getByRole('button', { name: 'Place Order' }))
     await waitFor(() => expect(placed()).toMatchObject({ time_slot_id: 's-noon' })) // first slot that still has room
+  })
+})
+
+describe('a weak signal: one checkout = one order', () => {
+  const sent = () => post.mock.calls.filter((c) => c[0] === '/orders').map((c) => c[1])
+  const offline = () => Object.assign(new Error('Network Error'), { response: undefined })
+  /** The order is saved but its answer is lost; the server then knows the id. */
+  const answerLost = () => {
+    let saved: any = null
+    post.mockImplementation(async (url: string, body: any) => {
+      if (url !== '/orders') return { data: { data: { delivery_charge: 0 } } }
+      saved = { order: { id: 'o1', order_number: 'ORD-501', total_amount: 200, status: 'pending' }, already_placed: true, content_tag: body.content_tag }
+      throw offline()
+    })
+    get.mockImplementation(async () => ({ data: { data: saved ?? { order: null } } }))
+  }
+
+  it('the answer is lost → the order is found and shown, sent only once, the cart emptied', async () => {
+    await ready()
+    answerLost()
+    fireEvent.click(screen.getByRole('button', { name: 'Place Order' }))
+    expect(await screen.findByText('Order placed successfully!')).toBeInTheDocument()
+    expect(screen.getByText(/one order, not two/)).toBeInTheDocument()
+    expect(sent()).toHaveLength(1)
+    expect(get).toHaveBeenCalledWith(`/orders/checkout/${sent()[0].checkout_id}`, expect.anything())
+    expect(mockCart.clearCart).toHaveBeenCalledTimes(1)
+  })
+
+  it('cut off completely → a calm message; pressing again shows the same order; with a changed cart the customer is asked', async () => {
+    const { unmount } = render(<CheckoutPage />)
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/cart/delivery-charge', { time_slot_id: 's-noon' }))
+    answerLost()
+    const found = get.getMockImplementation()!
+    get.mockRejectedValue(offline())
+    fireEvent.click(screen.getByRole('button', { name: 'Place Order' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/will not get two orders/)), { timeout: 4000 })
+    expect(mockCart.clearCart).not.toHaveBeenCalled()
+    unmount() // the tab is closed and opened again
+
+    get.mockImplementation(found)
+    mockCart.items = [{ product: aloo, quantity: 5, unit: 'full', quality: 'A' }]
+    render(<CheckoutPage />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Place Order' })).toBeEnabled())
+    await waitFor(() => expect(screen.getByLabelText(/House 5, Model Town, Gujrat/)).toBeChecked())
+    fireEvent.click(screen.getByRole('button', { name: 'Place Order' }))
+    const box = await screen.findByRole('dialog', { name: 'Your earlier order was already placed' })
+    expect(box).toHaveTextContent('ORD-501')
+    fireEvent.click(within(box).getByRole('button', { name: 'See That Order' }))
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/track/o1'))
+    expect(sent()).toHaveLength(1)
+    expect(mockCart.clearCart).not.toHaveBeenCalled()
   })
 })

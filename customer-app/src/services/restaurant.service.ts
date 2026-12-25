@@ -1,7 +1,7 @@
 // Restaurant (B2B) service for the customer app — a session + API that are fully
 // separate from the consumer auth (a restaurant-scoped Bearer token).
 
-import type { ApiNumber, RestaurantCategory, RestaurantOrder, RestaurantSlot } from '@freshbazar/shared-types';
+import type { ApiNumber, CheckoutReply, RestaurantCategory, RestaurantOrder, RestaurantSlot } from '@freshbazar/shared-types';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { API_BASE_URL } from '@utils/constants';
@@ -60,6 +60,9 @@ export interface RestaurantCheckoutExtras {
   latitude?: number;
   longitude?: number;
   front_image_url?: string | null;
+  /** One checkout = one order (packages/shared-types placeOrderOnce). */
+  checkout_id?: string;
+  content_tag?: string;
 }
 
 export async function setRestaurantSession(token: string, info: RestaurantInfo): Promise<void> {
@@ -85,16 +88,19 @@ export async function clearRestaurantSession(): Promise<void> {
   await SecureStore.deleteItemAsync(INFO_KEY).catch(() => {});
 }
 
-async function rfetch<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
+async function rfetch<T = unknown>(path: string, options: RequestInit = {}, timeoutMs?: number): Promise<T> {
   const token = await getRestaurantToken();
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
+    ...(controller ? { signal: controller.signal } : {}),
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
-  });
+  }).finally(() => clearTimeout(timer));
   let body: { message?: string; data?: unknown } = {};
   try {
     body = await res.json();
@@ -141,6 +147,9 @@ export interface RestaurantOrderItemInput {
   unit: string;
   quality: string;
 }
+
+/** The order, plus what tells a repeat from a new one. */
+export type PlacedRestaurantOrder = RestaurantOrder & Pick<CheckoutReply, 'already_placed' | 'content_tag'>;
 
 export const restaurantApi = {
   register: (input: {
@@ -190,11 +199,16 @@ export const restaurantApi = {
     if (!res.ok) throw new Error(body?.message || 'Upload failed');
     return body?.data ?? body;
   },
-  placeOrder: (items: RestaurantOrderItemInput[], extras: RestaurantCheckoutExtras = {}): Promise<RestaurantOrder> =>
+  placeOrder: (items: RestaurantOrderItemInput[], extras: RestaurantCheckoutExtras = {}): Promise<PlacedRestaurantOrder> =>
     rfetch('/restaurant/orders', {
       method: 'POST',
       body: JSON.stringify({ items, ...extras }),
-    }),
+    }, 30000),
+  /** What became of this checkout? null = no order. */
+  getCheckoutOrder: async (checkoutId: string): Promise<CheckoutReply | null> => {
+    const reply = await rfetch<CheckoutReply | null>(`/restaurant/orders/checkout/${checkoutId}`, {}, 8000);
+    return reply?.order ? reply : null;
+  },
   getOrders: (): Promise<RestaurantOrder[]> => rfetch('/restaurant/orders'),
 };
 

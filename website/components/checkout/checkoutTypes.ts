@@ -28,4 +28,6 @@ export interface PlacedOrder {
   id: string
   order_number?: string | null
   total_amount?: number | null
+  /** An earlier press had already placed it (its answer was lost). */
+  repeat?: boolean
 }

@@ -22,7 +22,7 @@ jest.mock('@/lib/geolocation', () => ({ REQUIRED_LOCATION_ACCURACY_M: 25, getAcc
 const mockInfo = { value: { id: 'r1', business_name: 'Dhaba One', city: 'Gujrat', phone: '03001234567', address: 'GT Road' } as any }
 jest.mock('@/lib/restaurantSession', () => ({ getRestaurantInfo: () => mockInfo.value }))
 jest.mock('@/lib/restaurantApi', () => ({
-  restaurantShopApi: { getDelivery: jest.fn(), getMe: jest.fn(), getTimeSlots: jest.fn(), placeOrder: jest.fn(), uploadFrontImage: jest.fn() },
+  restaurantShopApi: { getDelivery: jest.fn(), getMe: jest.fn(), getTimeSlots: jest.fn(), placeOrder: jest.fn(), getCheckoutOrder: jest.fn(), uploadFrontImage: jest.fn() },
 }))
 const mockCart: any = {}
 jest.mock('@/store/restaurantCartStore', () => ({ useRestaurantCartStore: () => mockCart }))
@@ -90,7 +90,7 @@ describe('restaurant checkout', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Place Order/i })) })
     expect(api.placeOrder).toHaveBeenCalledWith(
       [{ product_id: 'p1', quantity: 5, unit: 'full', quality: 'A' }],
-      { customer_notes: 'Back gate', time_slot_id: 's-eve', requested_delivery_date: '2026-11-19', urgent_delivery: false, address: 'GT Road', latitude: 32.5, longitude: 74 },
+      { customer_notes: 'Back gate', time_slot_id: 's-eve', requested_delivery_date: '2026-11-19', urgent_delivery: false, address: 'GT Road', latitude: 32.5, longitude: 74, checkout_id: expect.any(String), content_tag: expect.any(String) },
     )
     expect(mockCart.clearCart).toHaveBeenCalled()
     expect(mockRouter.push).toHaveBeenCalledWith('/restaurant/orders')
@@ -117,7 +117,7 @@ describe('restaurant checkout', () => {
   })
 
   it('a refused order shows the reason and keeps the cart', async () => {
-    api.placeOrder.mockRejectedValueOnce(new Error('Restaurant account is not approved'))
+    api.placeOrder.mockRejectedValueOnce(Object.assign(new Error('Restaurant account is not approved'), { status: 403 }))
     await open()
     fireEvent.click(slot(/^6:00 PM/))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Place Order/i })) })
@@ -143,6 +143,19 @@ describe('restaurant checkout', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Get My Location/ })) })
     expect(toast.error).toHaveBeenCalledWith('Location permission blocked — allow it in browser settings.', { duration: 6000 })
     expect(screen.getByText(/Allow location for this site in your browser settings/)).toBeInTheDocument()
+  })
+
+  it('the answer to a placed order is lost → the order is found, not sent twice', async () => {
+    let sent: any
+    api.placeOrder.mockImplementation(async (_lines: unknown, extras: any) => { sent = extras; throw new TypeError('Failed to fetch') })
+    api.getCheckoutOrder.mockImplementation(async (id: string) =>
+      id === sent.checkout_id ? { order: { id: 'o1', status: 'pending' }, already_placed: true, content_tag: sent.content_tag } : null)
+    await open()
+    fireEvent.click(slot(/^6:00 PM/))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Place Order/i })) })
+    expect(api.placeOrder).toHaveBeenCalledTimes(1)
+    expect(mockCart.clearCart).toHaveBeenCalled()
+    expect(mockRouter.push).toHaveBeenCalledWith('/restaurant/orders')
   })
 
   it('the storefront photo is uploaded and sent with the order', async () => {

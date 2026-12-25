@@ -5,21 +5,24 @@ import { getApiBaseUrl } from '@/lib/apiBase'
 import { getRestaurantToken, clearRestaurantSession } from '@/lib/restaurantSession'
 import { handlePortalAuthFailure } from '@/lib/portalSession'
 import type { RestaurantProduct } from '@/lib/restaurantPricing'
-import type { RestaurantCategory, RestaurantOrder, RestaurantSlot } from '@freshbazar/shared-types'
+import type { CheckoutReply, RestaurantCategory, RestaurantOrder, RestaurantSlot } from '@freshbazar/shared-types'
 
 // Shapes shared with the app (packages/shared-types — F4); re-exported for the pages.
 export type { RestaurantCategory, RestaurantOrder, RestaurantOrderLine, RestaurantSlot } from '@freshbazar/shared-types'
 
-async function rfetch<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
+async function rfetch<T = unknown>(path: string, options: RequestInit = {}, timeoutMs?: number): Promise<T> {
   const token = getRestaurantToken()
+  const controller = timeoutMs ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined
   const res = await fetch(`${getApiBaseUrl()}${path}`, {
     ...options,
+    ...(controller ? { signal: controller.signal } : {}),
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
-  })
+  }).finally(() => clearTimeout(timer))
   let body: { message?: string; data?: unknown } = {}
   try {
     body = await res.json()
@@ -50,7 +53,13 @@ export interface RestaurantCheckoutExtras {
   latitude?: number | string
   longitude?: number | string
   front_image_url?: string | null
+  /** One checkout = one order (packages/shared-types placeOrderOnce). */
+  checkout_id?: string
+  content_tag?: string
 }
+
+/** The order, plus what tells a repeat from a new one. */
+export type PlacedRestaurantOrder = RestaurantOrder & Pick<CheckoutReply, 'already_placed' | 'content_tag'>
 
 /** Multipart upload (browser sets the multipart boundary — don't set Content-Type). */
 async function rupload<T = unknown>(path: string, form: FormData): Promise<T> {
@@ -88,10 +97,15 @@ export const restaurantShopApi = {
     rfetch('/restaurant/delivery'),
   getTimeSlots: (date?: string): Promise<RestaurantSlot[]> =>
     rfetch(`/restaurant/time-slots${date ? `?date=${encodeURIComponent(date)}` : ''}`),
-  placeOrder: (items: RestaurantOrderItemInput[], extras: RestaurantCheckoutExtras = {}): Promise<RestaurantOrder> =>
+  placeOrder: (items: RestaurantOrderItemInput[], extras: RestaurantCheckoutExtras = {}): Promise<PlacedRestaurantOrder> =>
     rfetch('/restaurant/orders', {
       method: 'POST',
       body: JSON.stringify({ items, ...extras }),
-    }),
+    }, 45_000),
+  /** What became of this checkout? null = no order. */
+  getCheckoutOrder: async (checkoutId: string): Promise<CheckoutReply | null> => {
+    const reply = await rfetch<CheckoutReply | null>(`/restaurant/orders/checkout/${checkoutId}`, {}, 8_000)
+    return reply?.order ? reply : null
+  },
   getOrders: (): Promise<RestaurantOrder[]> => rfetch('/restaurant/orders'),
 }

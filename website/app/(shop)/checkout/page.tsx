@@ -19,6 +19,7 @@ import {
   Loader2,
   Ticket,
 } from 'lucide-react'
+import { isAxiosError } from 'axios'
 import toast from 'react-hot-toast'
 import Button from '@/components/ui/Button'
 import { useCartStore, useAuthStore } from '@/store/cartStore'
@@ -41,6 +42,9 @@ import { useCityContext } from '@/context/CityContext'
 import { useDialog } from '@/lib/useDialog'
 import GuestCheckout from '@/components/checkout/GuestCheckout'
 import OrderPlacedDialog from '@/components/checkout/OrderPlacedDialog'
+import { usePreviousOrderDialog } from '@/components/checkout/PreviousOrderDialog'
+import { placeOrderOnce } from '@freshbazar/shared-types'
+import { browserCheckoutStorage, checkoutLines, lookupOrder, sendOrder } from '@/lib/placeOrder'
 import DeliveryTimeSection from '@/components/checkout/DeliveryTimeSection'
 import CouponBox from '@/components/checkout/CouponBox'
 import type {
@@ -116,6 +120,7 @@ function CheckoutPage() {
   const [placeOrderError, setPlaceOrderError] = useState('')
   const [orderPlaced, setOrderPlaced] = useState(false)
   const [placedOrder, setPlacedOrder] = useState<PlacedOrder | null>(null)
+  const previousOrder = usePreviousOrderDialog()
   // The "order placed" box is a dialog (G31): focus moves into it so screen
   // readers announce the order; Escape opens the order (the next step).
   const successRef = useDialog<HTMLDivElement>(orderPlaced && !!placedOrder, () => {
@@ -443,17 +448,12 @@ function CheckoutPage() {
 
     setIsPlacingOrder(true)
     try {
-      // Make sure the server-side cart still has our items (the user could
-      // have changed cart contents on a different tab). One atomic sync,
-      // right before placing the order — slot changes never trigger this.
-      await cartApi.sync(
-        items.map((item) => ({
-          product_id: item.product.id,
-          quantity: item.quantity,
-          unit: item.unit || 'full',
-          quality: item.quality || 'A',
-        }))
-      )
+      const lines = items.map((item) => ({
+        product_id: item.product.id,
+        quantity: item.quantity,
+        unit: item.unit || 'full',
+        quality: item.quality || 'A',
+      }))
 
       const orderPayload: Record<string, string> = {
         address_id: addressIdToUse,
@@ -475,9 +475,25 @@ function CheckoutPage() {
         }
       }
 
-      const orderRes = await api.post('/orders', orderPayload)
-      const orderData = orderRes.data?.data || orderRes.data
-      const order = orderData?.order || orderData
+      // One checkout = one order: pressing again on a weak signal never makes
+      // a second one, and a press whose answer is lost is followed up.
+      const { order, outcome } = await placeOrderOnce({
+        storage: browserCheckoutStorage,
+        scope: 'customer',
+        content: { ...orderPayload, lines: checkoutLines(lines) },
+        // Make sure the server-side cart still has our items (the user could
+        // have changed cart contents on a different tab). One atomic sync,
+        // right before placing the order — slot changes never trigger this.
+        prepare: () => cartApi.sync(lines),
+        send: (ref) => sendOrder({ ...orderPayload, ...ref }),
+        lookup: lookupOrder,
+        confirmAnother: previousOrder.confirmAnother,
+      })
+      if (outcome === 'previous') {
+        // The customer keeps the earlier order; this cart stays as it is.
+        router.push(`/track/${order.id}`)
+        return
+      }
 
       setOrderPlaced(true)
       setPlacedOrder({
@@ -485,6 +501,7 @@ function CheckoutPage() {
         order_number: order?.order_number ?? null,
         total_amount:
           order?.total_amount != null ? parseFloat(String(order.total_amount)) : null,
+        repeat: outcome === 'repeat',
       })
       clearCart()
       // We deliberately DON'T router.push here — we show an inline success
@@ -493,7 +510,10 @@ function CheckoutPage() {
       const err = asCaughtError(errCaught);
       const msg =
         err?.response?.data?.message ||
-        err?.message ||
+        // Nothing was sent; "Network Error" says nothing to a customer.
+        (isAxiosError(errCaught) && !errCaught.response
+          ? 'No internet connection. Please check your connection and try again.'
+          : err?.message) ||
         'Failed to place order. Please try again.'
       toast.error(msg)
     } finally {
@@ -528,6 +548,7 @@ function CheckoutPage() {
       {orderPlaced && placedOrder && (
         <OrderPlacedDialog placedOrder={placedOrder} successRef={successRef} />
       )}
+      {previousOrder.dialog}
 
       <div className="container mx-auto px-4">
         <h1 className="text-2xl md:text-3xl font-bold text-gray-900 mb-4">

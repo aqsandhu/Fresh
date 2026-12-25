@@ -17,6 +17,8 @@ import { DEFAULT_MAP_LAT, DEFAULT_MAP_LNG } from '@/lib/googleMaps';
 import { pickDoorPhotoFromLibrary } from '@/lib/pickDoorPhoto';
 import { getSlotAvailability } from '@/lib/timeSlots';
 import { pktDateString, pktWallClock } from '@/lib/businessDate';
+import { placeOrderOnce } from '@freshbazar/shared-types';
+import { askPlaceAnother, checkoutLines, phoneCheckoutStorage } from '@/lib/placeOrder';
 
 function fmtTime(t?: string): string {
   if (!t) return '';
@@ -151,18 +153,32 @@ export const RestaurantCheckoutScreen: React.FC = () => {
     if (urgent && !urgentEnabled) return Toast.show({ type: 'error', text1: 'Urgent delivery is not available right now' });
     setPlacing(true);
     try {
-      await restaurantApi.placeOrder(
-        items.map((l) => ({ product_id: l.productId, quantity: l.qty, unit: l.unit, quality: l.quality })),
-        {
-          customer_notes: notes.trim() || undefined,
-          time_slot_id: urgent ? null : timeSlotId,
-          requested_delivery_date: urgent ? undefined : localDateStr(selectedDay),
-          urgent_delivery: urgent,
-          address: address.trim() || undefined,
-          ...(coords ? { latitude: coords.lat, longitude: coords.lng } : {}),
-          ...(frontImageUrl ? { front_image_url: frontImageUrl } : {}),
-        }
-      );
+      const lines = items.map((l) => ({ product_id: l.productId, quantity: l.qty, unit: l.unit, quality: l.quality }));
+      const what = {
+        customer_notes: notes.trim() || undefined,
+        time_slot_id: urgent ? null : timeSlotId,
+        requested_delivery_date: urgent ? undefined : localDateStr(selectedDay),
+        urgent_delivery: urgent,
+        address: address.trim() || undefined,
+      };
+      // One checkout = one order, however often the button is pressed on a weak signal.
+      const { outcome } = await placeOrderOnce({
+        storage: phoneCheckoutStorage,
+        scope: 'restaurant',
+        content: { ...what, lines: checkoutLines(lines) },
+        send: async (ref) => {
+          const order = await restaurantApi.placeOrder(lines, {
+            ...what,
+            ...(coords ? { latitude: coords.lat, longitude: coords.lng } : {}),
+            ...(frontImageUrl ? { front_image_url: frontImageUrl } : {}),
+            ...ref,
+          });
+          return { order, already_placed: order.already_placed, content_tag: order.content_tag };
+        },
+        lookup: restaurantApi.getCheckoutOrder,
+        confirmAnother: askPlaceAnother,
+      });
+      if (outcome === 'previous') return navigation.navigate('RestaurantOrders');
       clear();
       Toast.show({ type: 'success', text1: 'Order placed!' });
       navigation.navigate('RestaurantOrders');

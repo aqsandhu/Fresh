@@ -40,6 +40,11 @@ export default function OrderPlacedDialog({
         <p className="text-sm text-gray-600 mb-1">
           Thank you — your order has been received.
         </p>
+        {placedOrder.repeat && (
+          <p className="text-sm text-gray-600 mb-1">
+            Your first press had already gone through, so this is one order, not two.
+          </p>
+        )}
         {placedOrder.order_number && (
           <p className="text-sm text-gray-500 mb-4">
             Order #
