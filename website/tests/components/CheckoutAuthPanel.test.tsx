@@ -94,6 +94,14 @@ describe('CheckoutAuthPanel', () => {
     expect(mockLastPhone.value).toBeNull()
   })
 
+  it('"Forgot PIN" goes to choosing a new PIN and comes back to checkout', async () => {
+    authApi.pinStatus.mockResolvedValue({ exists: true, hasPin: true })
+    render(<CheckoutAuthPanel />)
+    await submitPhone()
+    fireEvent.click(await screen.findByRole('button', { name: /Forgot PIN/ }))
+    expect(mockPush).toHaveBeenCalledWith('/login?phone=03001230009&forgot=1&redirect=%2Fcheckout')
+  })
+
   it('a wrong code is refused on the code step', async () => {
     authApi.pinStatus.mockResolvedValue({ exists: false, hasPin: false })
     authApi.checkOtpCode.mockRejectedValueOnce({ response: { status: 401, data: { message: 'Wrong code' } } })

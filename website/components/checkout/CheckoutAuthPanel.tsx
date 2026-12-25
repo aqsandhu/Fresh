@@ -535,11 +535,17 @@ export default function CheckoutAuthPanel() {
             <div className="flex flex-col items-center gap-2">
               <button
                 type="button"
-                onClick={() => sendOtp(normalizedPhone || phone, 'login')}
+                // The full "forgot PIN" flow ends with a NEW PIN and comes back
+                // here. (A code alone signed in, but the forgotten PIN stayed.)
+                onClick={() =>
+                  router.push(
+                    `/login?phone=${encodeURIComponent(normalizedPhone || phone)}&forgot=1&redirect=${encodeURIComponent(redirectTo)}`
+                  )
+                }
                 disabled={isLoading}
                 className="text-sm text-primary-600 font-medium hover:text-primary-700 disabled:opacity-50"
               >
-                Forgot PIN? Sign in with OTP
+                Forgot PIN? Set a new one
               </button>
               <button
                 type="button"

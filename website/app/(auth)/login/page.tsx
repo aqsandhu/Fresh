@@ -315,6 +315,14 @@ export default function LoginPage() {
     await sendOtp(phone)
   }
 
+  // Sent here by "Forgot PIN" in checkout: the code is already on its way.
+  const forgotStarted = useRef(false)
+  useEffect(() => {
+    if (step !== 'pin' || searchParams.get('forgot') !== '1' || forgotStarted.current) return
+    forgotStarted.current = true
+    void handleForgotPin()
+  })
+
   const handleNewPinSubmit = async () => {
     setFormError('')
     if (newPin.length !== 4 || newPinConfirm.length !== 4) {
@@ -636,7 +644,7 @@ export default function LoginPage() {
                       disabled={isLoading}
                       className="text-primary-600 font-medium hover:text-primary-700 disabled:opacity-50"
                     >
-                      Forgot PIN? Sign in with OTP
+                      Forgot PIN? Set a new one
                     </button>
                     <Button
                       type="button"

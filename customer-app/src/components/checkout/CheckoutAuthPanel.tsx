@@ -1,4 +1,5 @@
 import { asCaughtError } from '@/lib/caughtError';
+import { navigateRoot } from '@/navigation/navigationUtils';
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ActivityIndicator } from 'react-native';
 import Toast from 'react-native-toast-message';
@@ -101,6 +102,27 @@ export const CheckoutAuthPanel: React.FC = () => {
     setLoading(true);
     try {
       await startOtp(normalizedPhone || phone, purpose, channel);
+    } catch (errCaught: unknown) {
+      setStepError(asCaughtError(errCaught).message || 'Could not send the code. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /**
+   * Forgot PIN: code → a NEW PIN → back here. (Signing in by code alone left
+   * the forgotten PIN in place, so the next sign-in failed again.)
+   */
+  const forgotPin = async () => {
+    const number = normalizedPhone || phone;
+    setStepError('');
+    setLoading(true);
+    try {
+      const result = await sendOtp(number);
+      navigateRoot('Auth', {
+        screen: 'OTP',
+        params: { phone: number, userExists: true, userName, purpose: 'resetPin', channel: result.channel },
+      });
     } catch (errCaught: unknown) {
       setStepError(asCaughtError(errCaught).message || 'Could not send the code. Please try again.');
     } finally {
@@ -294,8 +316,8 @@ export const CheckoutAuthPanel: React.FC = () => {
           />
           <FormError message={stepError} />
           <PrimaryButton label="Sign in" loading={loading} onPress={() => void submitPin()} />
-          <TouchableOpacity onPress={() => void requestCode('login')} disabled={loading}>
-            <Text style={styles.linkText}>Forgot PIN? Sign in with OTP</Text>
+          <TouchableOpacity onPress={() => void forgotPin()} disabled={loading}>
+            <Text style={styles.linkText}>Forgot PIN? Set a new one with a code</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={backToPhone} disabled={loading}>
             <Text style={styles.mutedLink}>Use a different number</Text>

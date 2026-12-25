@@ -201,6 +201,14 @@ describe('code sign-in', () => {
 })
 
 describe('forgot PIN', () => {
+  it('coming from "Forgot PIN" in checkout, the code is sent straight away (once)', async () => {
+    mockParams = new URLSearchParams({ phone: '03451230001', forgot: '1', redirect: '/checkout' })
+    render(<LoginPage />)
+    await typeCode('123789')
+    expect(await screen.findByText('Set New PIN')).toBeInTheDocument()
+    expect(authApi.sendOtp).toHaveBeenCalledTimes(1)
+  })
+
   it('a wrong code is refused on the code step — the new PIN is not asked yet', async () => {
     authApi.checkOtpCode.mockRejectedValueOnce({ response: { status: 401, data: { message: 'Wrong code' } } })
     jest.spyOn(console, 'error').mockImplementation(() => undefined)

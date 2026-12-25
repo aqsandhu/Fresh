@@ -3,6 +3,8 @@
 import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 
+const mockNavigateRoot = jest.fn();
+jest.mock('@/navigation/navigationUtils', () => ({ navigateRoot: (...a: unknown[]) => mockNavigateRoot(...a) }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
 jest.mock('@/utils/otpBypass', () => ({ noteServerOtpMode: () => undefined, isBuildTimeOtpBypass: () => false, isOtpBypassEnabled: () => false, otpBypassHint: () => '' }));
 jest.mock('@/lib/phoneStorage', () => ({
@@ -106,6 +108,19 @@ describe('CheckoutAuthPanel', () => {
     await flush();
     expect(s.getByText('We could not check your PIN right now.')).toBeTruthy();
     expect(authService.pinStatus).not.toHaveBeenCalled();
+  });
+
+  it('"Forgot PIN" leads to the code and a new PIN, over the checkout', async () => {
+    const s = render(<CheckoutAuthPanel />);
+    await enterPhone(s, { exists: true, hasPin: true });
+    auth.sendOtp.mockResolvedValueOnce({ channel: 'whatsapp' });
+    fireEvent.press(await s.findByText(/Forgot PIN/));
+    await waitFor(() =>
+      expect(mockNavigateRoot).toHaveBeenCalledWith('Auth', {
+        screen: 'OTP',
+        params: expect.objectContaining({ purpose: 'resetPin', channel: 'whatsapp' }),
+      })
+    );
   });
 
   it('"Forgot PIN" that cannot send a code says so (it did nothing before)', async () => {
