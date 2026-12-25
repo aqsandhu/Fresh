@@ -60,6 +60,25 @@ describe('marketing permission mapping', () => {
   });
 });
 
+describe('info / blog / offers and the app widget (migration 83)', () => {
+  it('reads need content.view, writes content.manage', () => {
+    expect(run('GET', '/articles', ['content.view'])).toBeUndefined();
+    for (const [m, p] of [['POST', '/articles'], ['POST', '/articles/images'], ['PUT', '/articles/x'], ['DELETE', '/articles/x']]) {
+      expect(run(m, p, ['content.view'])).toBeInstanceOf(ForbiddenError);
+      expect(run(m, p, ['content.manage'])).toBeUndefined();
+      expect(run(m, p, ['orders.update', 'settings.view'])).toBeInstanceOf(ForbiddenError);
+    }
+    expect(run('GET', '/articlesX', ['content.manage'])).toBeInstanceOf(ForbiddenError);
+  });
+
+  it('a city admin who edits the banner can read and save the widget the panel shows them', () => {
+    expect(run('GET', '/site-settings/app-widget', ['settings.banner.view'])).toBeUndefined();
+    expect(run('PUT', '/site-settings/app-widget', ['settings.banner.update'])).toBeUndefined();
+    expect(run('PUT', '/site-settings/app-widget', ['content.manage'])).toBeUndefined();
+    expect(run('PUT', '/site-settings/app-widget', ['content.view'])).toBeInstanceOf(ForbiddenError);
+  });
+});
+
 describe('default-deny model stays intact', () => {
   it('denies franchise/marketing to an admin with unrelated permissions', () => {
     expect(run('GET', '/franchise-inquiries', ['orders.view', 'settings.update'])).toBeInstanceOf(

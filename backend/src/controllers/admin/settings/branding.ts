@@ -1,4 +1,4 @@
-// Brand logo, favicon, hero image, app widget — moved from settings.controller.ts (W21: only the place changed, not the behaviour).
+// Brand logo, favicon, hero image — moved from settings.controller.ts (W21: only the place changed, not the behaviour).
 
 import { Request, Response } from 'express';
 import { asyncHandler } from '../../../middleware';
@@ -21,8 +21,6 @@ import {
   upsertHeroImageSettings,
   deleteHeroImageFromStorage,
   clearHeroImageSettings,
-  fetchAppWidgetSettings,
-  APP_WIDGET_KEYS,
 } from '../../../utils/siteSettings';
 
 export const getBrandLogoSettings = asyncHandler(async (req: Request, res: Response) => {
@@ -274,48 +272,3 @@ export const deleteHeroSettings = asyncHandler(async (req: Request, res: Respons
       : 'Hero image cleared.'
   );
 });
-
-/**
- * Get app widget settings (global)
- * GET /api/admin/site-settings/app-widget
- */
-
-export const getAppWidgetSettings = asyncHandler(async (_req: Request, res: Response) => {
-  const widget = await fetchAppWidgetSettings();
-  successResponse(res, widget, 'App widget settings retrieved');
-});
-
-/**
- * Update app widget settings (global)
- * PUT /api/admin/site-settings/app-widget
- */
-
-export const updateAppWidgetSettings = asyncHandler(async (req: Request, res: Response) => {
-  // One widget for every city's app → super admin only (B28).
-  if (req.user?.role !== 'super_admin') {
-    return errorResponse(res, 'Only the super admin can change the app widget (it shows in every city).', 403);
-  }
-  const userId = req.user?.id;
-  const { enabled, title, message, message_ur } = req.body;
-
-  if (enabled !== undefined) {
-    await upsertGlobalSiteSetting(APP_WIDGET_KEYS.enabled, String(enabled === true || enabled === 'true'), userId);
-  }
-  if (title !== undefined) {
-    await upsertGlobalSiteSetting(APP_WIDGET_KEYS.title, String(title).trim().slice(0, 60), userId);
-  }
-  if (message !== undefined) {
-    await upsertGlobalSiteSetting(APP_WIDGET_KEYS.message, String(message).trim().slice(0, 140), userId);
-  }
-  if (message_ur !== undefined) {
-    await upsertGlobalSiteSetting(APP_WIDGET_KEYS.messageUr, String(message_ur).trim().slice(0, 140), userId);
-  }
-
-  logger.info('App widget settings updated', { updatedBy: userId });
-  successResponse(res, await fetchAppWidgetSettings(), 'App widget settings updated successfully');
-});
-
-/**
- * Get banner settings
- * GET /api/admin/site-settings/banner
- */

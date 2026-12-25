@@ -9,6 +9,7 @@ import * as couponController from '../controllers/coupon.controller';
 import * as reviewController from '../controllers/review.controller';
 import * as complaintController from '../controllers/complaint.controller';
 import * as tipsController from '../controllers/tips.controller';
+import * as articleController from '../controllers/article.controller';
 import * as riderAppController from '../controllers/riderApplication.controller';
 import * as restaurantsController from '../controllers/admin/restaurants.controller';
 import * as ocpController from '../controllers/admin/ocp.controller';
@@ -41,6 +42,7 @@ import {
   attachCityScope,
 } from '../middleware';
 import { parseTagsInput } from '../utils/productTags';
+import { ARTICLE_IMAGE_FOLDER } from '../utils/articles';
 
 const router = Router();
 
@@ -402,6 +404,14 @@ router.post('/tips', adminRateLimiter, tipsController.createTip);
 router.put('/tips/:id', adminRateLimiter, tipsController.updateTip);
 router.delete('/tips/:id', tipsController.deleteTip);
 
+// Info, blog posts and offers (a city's own; all-cities posts are super-admin only)
+router.get('/articles', articleController.listAdminArticles);
+router.post('/articles', adminRateLimiter, articleController.createArticle);
+router.post('/articles/images', adminRateLimiter, uploadSingle('image', ARTICLE_IMAGE_FOLDER), articleController.uploadArticleImage);
+router.get('/articles/:id', articleController.getAdminArticle);
+router.put('/articles/:id', adminRateLimiter, articleController.updateArticle);
+router.delete('/articles/:id', adminRateLimiter, articleController.deleteArticle);
+
 // Atta Requests
 router.get('/atta-requests', adminController.getAttaRequests);
 router.put(
@@ -441,9 +451,10 @@ router.delete('/site-settings/hero', adminController.deleteHeroSettings);
 router.get('/site-settings/banner', adminController.getBannerSettings);
 router.put('/site-settings/banner', adminController.updateBannerSettings);
 
-// Site Settings - Android home-screen widget (customer app, global)
+// Site Settings - Android home-screen widget (customer app; general + per city)
 router.get('/site-settings/app-widget', adminController.getAppWidgetSettings);
 router.put('/site-settings/app-widget', adminController.updateAppWidgetSettings);
+router.delete('/site-settings/app-widget', adminController.resetAppWidgetSettings);
 router.get('/site-settings/whatsapp-order', adminController.getWhatsAppOrderSettings);
 router.put('/site-settings/whatsapp-order', adminController.updateWhatsAppOrderSettings);
 router.get('/site-settings/whatsapp-order/all', adminController.getWhatsAppOrderSettingsAll);

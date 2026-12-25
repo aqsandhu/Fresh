@@ -13,9 +13,9 @@ import {
   fetchHeroImageSettings,
   fetchGlobalSettings,
   fetchServiceAreaMessages,
-  fetchAppWidgetSettings,
   ATTA_CHAKKI_ENABLED_KEY,
 } from '../utils/siteSettings';
+import { fetchPublicAppWidget } from '../utils/appWidget';
 import { query } from '../config/database';
 import { hasRestaurantDeliveryColumns } from '../config/restaurantSchema';
 import { MARKETING_KEYS } from '../controllers/marketing.controller';
@@ -64,9 +64,10 @@ router.get('/whatsapp-order', asyncHandler(async (req, res) => {
   successResponse(res, settings, 'WhatsApp order settings retrieved');
 }));
 
-// Public: Android home-screen widget content for the customer app (no auth).
-router.get('/app-widget', asyncHandler(async (_req, res) => {
-  const widget = await fetchAppWidgetSettings();
+// Public: Android home-screen widget content for the customer app (no auth):
+// the city's own, else the general one (utils/appWidget.ts).
+router.get('/app-widget', asyncHandler(async (req, res) => {
+  const widget = await fetchPublicAppWidget(await resolvePublicCityId(req));
   successResponse(res, widget, 'App widget settings retrieved');
 }));
 
