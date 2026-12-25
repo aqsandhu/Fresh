@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Bell, CheckCheck, Package } from 'lucide-react';
 import { useNotifications, type AdminNotification } from '@/context/NotificationContext';
 import { formatDateTime } from '@/utils/formatters';
+import { SoundSettings } from './SoundSettings';
 
 function typeLabel(type: AdminNotification['type']) {
   switch (type) {
@@ -82,6 +83,8 @@ export const NotificationBell: React.FC = () => {
               </button>
             )}
           </div>
+
+          <SoundSettings />
 
           <div className="max-h-80 overflow-y-auto">
             {notifications.length === 0 ? (

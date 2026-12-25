@@ -28,6 +28,16 @@ A comprehensive React-based Admin Panel for managing a Pakistani grocery deliver
 - Status update workflow
 - First-order marking for house number assignment
 
+### New-order alarm
+- Rings every 5 seconds until someone at that computer opens the order (or
+  presses "I've seen it"), or the order is no longer pending
+- Reads the pending orders every 25 seconds as a safety net, so it also works
+  without the live connection and catches up after an outage
+- An order older than 24 hours is counted but does not ring
+- Sound, volume, test and pop-ups: in the notification bell, per computer
+- What rings and when: `src/lib/orderAlarm.ts`; the sound file is made by
+  `scripts/make-order-alarm-sound.js`
+
 ### Product Management
 - Product grid with search and filter
 - Add/Edit product with image upload

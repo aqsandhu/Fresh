@@ -1,5 +1,5 @@
 import { errorView } from '@/lib/caughtError';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Eye,
@@ -31,6 +31,7 @@ import { ocpService } from '@/services/ocp.service';
 import { useNotifications } from '@/context/NotificationContext';
 import { useAuthContext } from '@/context/AuthContext';
 import { useBadgeCounts } from '@/hooks/useBadgeCounts';
+import { useOpenOrderRequest } from '@/lib/openOrderRequest';
 import { hasPermission } from '@/lib/permissions';
 import type { Order, OrderStatus } from '@/types';
 import { isRiderAssignable, riderDispatchLabel } from '@/lib/riderLabels';
@@ -102,7 +103,6 @@ export const Orders: React.FC = () => {
     newOrderCount,
     clearNewOrderAlerts: clearNewOrderCount,
   } = useNotifications();
-  const prevOrdersRef = useRef<string[]>([]);
 
   const { data: ordersData, isLoading } = useQuery({
     queryKey: ['orders', { status: statusFilter, search: searchQuery, page, mode }],
@@ -166,12 +166,6 @@ export const Orders: React.FC = () => {
     },
     onError: (e: unknown) => toast.error(errorView(e)?.response?.data?.message || 'Failed to update'),
   });
-
-  // Track order ids for list diff (reserved for future row highlights)
-  useEffect(() => {
-    if (!ordersData?.orders) return;
-    prevOrdersRef.current = ordersData.orders.map((o: Order) => o.id);
-  }, [ordersData]);
 
   useEffect(() => {
     setSelectedOrderIds(new Set());
@@ -262,6 +256,7 @@ export const Orders: React.FC = () => {
       toast.error('Failed to load order details');
     }
   };
+  useOpenOrderRequest((id) => handleViewDetails({ id } as Order)); // "Open order" on the new-order bar
 
   const handleStatusUpdate = (order: Order) => {
     setBulkStatusMode(false);

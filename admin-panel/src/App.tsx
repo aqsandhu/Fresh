@@ -10,6 +10,7 @@ import { NotificationProvider } from '@/context/NotificationContext';
 import { canAccessRoute, firstAccessibleRoute } from '@/lib/permissions';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import { BrandFavicon } from '@/components/BrandFavicon';
+import { NewOrderAlarm } from '@/components/notifications/NewOrderAlarm';
 import './App.css';
 import { installToastOnce } from '@/lib/toastOnce';
 
@@ -515,6 +516,7 @@ function App() {
             <React.Suspense fallback={<PageLoader />}>
               <AppRoutes />
             </React.Suspense>
+            <NewOrderAlarm />
           </BrowserRouter>
         </ErrorBoundary>
         </CityProvider>

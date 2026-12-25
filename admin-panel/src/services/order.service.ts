@@ -1,5 +1,6 @@
 import { asCaughtError } from '@/lib/caughtError';
 import { api, unwrap } from './api';
+import { markOrdersSeen } from '@/lib/seenOrders';
 import type { 
   Order, 
   OrderStatus,
@@ -33,7 +34,9 @@ export const orderService = {
   getOrderById: async (id: string): Promise<Order> => {
     try {
       const response = await api.get<ApiResponse<Order>>(`/admin/orders/${id}`);
-      return unwrap(response);
+      const order = unwrap(response);
+      markOrdersSeen([id]); // opened or printed: the new-order alarm stops for it
+      return order;
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
       console.error('Error fetching order:', error);
@@ -47,7 +50,9 @@ export const orderService = {
         status,
         reason,
       });
-      return unwrap(response);
+      const order = unwrap(response);
+      markOrdersSeen([id]);
+      return order;
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
       console.error('Error updating order status:', error);
@@ -158,7 +163,9 @@ export const orderService = {
   markPaymentReceived: async (id: string): Promise<Order> => {
     try {
       const response = await api.put<ApiResponse<Order>>(`/admin/orders/${id}/payment-received`);
-      return unwrap(response);
+      const order = unwrap(response);
+      markOrdersSeen([id]);
+      return order;
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
       console.error('Error marking payment received:', error);
@@ -192,7 +199,9 @@ export const orderService = {
         '/admin/orders/bulk-status',
         { orderIds, status, reason }
       );
-      return unwrap(response);
+      const result = unwrap(response);
+      markOrdersSeen(orderIds);
+      return result;
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
       console.error('Error bulk updating order status:', error);
