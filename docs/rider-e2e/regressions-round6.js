@@ -207,7 +207,13 @@ async function run(opts = {}) {
     const st = await stock(p);
     check('rider "delivered" pressed 5 times at once → stock taken once, one delivery counted',
       `${st.s}/${st.r}/${await one(`select total_deliveries from riders where id = $1`, [r1.id])}`, '46/0/1');
-    check('…a delivered task cannot be delivered or reported again', `${(await call('PUT', `/rider/tasks/${task}/deliver`, r1.token, {})).status}/${(await call('POST', `/rider/tasks/${task}/cancel`, r1.token, { reason: 'late' })).status}`, '409/409');
+// The rider app sends a delivery again when the answer was lost: his own one is
+    // confirmed (it used to be a 409, and the app threw the delivery away), books
+    // nothing twice, and can no longer be reported as a problem.
+    const again = await call('PUT', `/rider/tasks/${task}/deliver`, r1.token, {});
+    check('…a delivered task sent again is confirmed as already done; it cannot be reported any more', `${again.status}/${again.data?.alreadyDone}/${(await call('POST', `/rider/tasks/${task}/cancel`, r1.token, { reason: 'late' })).status}`, '200/true/409');
+    const st2 = await stock(p);
+    check('…and nothing is booked a second time', `${st2.s}/${st2.r}/${await one(`select total_deliveries from riders where id = $1`, [r1.id])}`, '46/0/1');
     await Promise.all([1, 2, 3, 4].map(() => call('POST', `/admin/riders/${r1.id}/cash-settlements/receive`, A, { password: 'Admin12345', otp: OTP }, H)));
     check('office "cash received" pressed 4 times at once → one hand-over for the order\'s amount',
       await one(`select count(*)::text || '/' || coalesce(sum(amount), 0)::int::text from rider_cash_settlements where rider_id = $1`, [r1.id]),

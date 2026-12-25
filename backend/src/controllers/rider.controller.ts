@@ -7,3 +7,4 @@ export * from './rider/tasks';
 export * from './rider/delivery';
 export * from './rider/location';
 export * from './rider/stats';
+export * from './rider/syncIssues';

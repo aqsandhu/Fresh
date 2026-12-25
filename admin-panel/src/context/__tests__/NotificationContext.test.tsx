@@ -104,6 +104,8 @@ describe('incoming events', () => {
     ['reconciliation:alert', { anomalyCount: 3 }, 'Owner checks: please review|3 issue(s) found in the stock & cash check', '/admin/owner-checks'],
     ['job:failed', { label: 'Daily books check', message: 'DB timeout' }, 'Daily books check did not run|DB timeout', '/admin/owner-checks'],
     ['ocp:shortage', { productName: 'Aloo' }, 'OCP stock shortage|Aloo is short at an OCP', '/admin/ocp'],
+    ['rider:sync_issue', { orderId: 'o4', orderNumber: 'ORD-4', message: 'Bilal: delivery of #ORD-4 was not recorded' }, "Rider's entry was not recorded|Bilal: delivery of #ORD-4 was not recorded", '/admin/orders?search=ORD-4'],
+    ['rider:sync_issue', { attaRequestId: 'at4', orderNumber: 'ATA-4' }, "Rider's entry was not recorded|A rider's delivery entry was refused — please check with the rider", '/admin/atta-requests'],
     ['rider:arrived', { orderNumber: 'R-5' }, 'Rider at the door|A rider has arrived at a restaurant', '/admin/orders?search=R-5'],
   ])('%s becomes "%s"', async (ev, data, text, link) => {
     renderProvider();

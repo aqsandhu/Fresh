@@ -111,6 +111,37 @@ export async function resolveRiderId(userId: string): Promise<string | null> {
 /** Throws-as-response helper for transaction blocks. */
 export const httpError = (message: string, http: number) => Object.assign(new Error(message), { http });
 
+/** The task fields the "was this already done?" checks read. */
+interface FinishedTask {
+  status: string;
+  order_id: string | null;
+  updated_by?: string | null;
+}
+
+/**
+ * Was this task completed by this rider's OWN delivery (and not closed by the
+ * office)? Then the same delivery sent again is a repeat of something already
+ * recorded. confirmDelivery stamps updated_by with the rider's user; orders
+ * delivered before that stamp existed are recognised by orders.delivered_by,
+ * which only the rider's own delivery sets.
+ */
+export async function finishedByThisRider(
+  client: { query: (sql: string, params: unknown[]) => Promise<{ rows: { delivered_by?: string | null }[] }> },
+  task: FinishedTask,
+  riderId: string,
+  riderUserId: string
+): Promise<boolean> {
+  if (task.status !== 'completed') return false;
+  if (task.updated_by && task.updated_by === riderUserId) return true;
+  if (!task.order_id) return false;
+  const order = await client.query('SELECT delivered_by FROM orders WHERE id = $1', [task.order_id]);
+  return order.rows[0]?.delivered_by === riderId;
+}
+
+/** Why a finished task takes no more changes — said so the rider knows who closed it. */
+export const closedTaskMessage = (status: string): string =>
+  status === 'completed' ? 'Task is already completed — the office closed it' : `Task is already ${status}`;
+
 // ── Profile ─────────────────────────────────────────────────────────────────
 
 export function notifyAttaCustomer(
@@ -251,7 +282,7 @@ export async function failTask(
   riderId: string,
   taskId: string,
   notes: string | null
-): Promise<{ task: any }> {
+): Promise<{ task: any; alreadyDone: boolean }> {
   return withTransaction(async (client) => {
     const taskResult = await client.query(
       'SELECT * FROM rider_tasks WHERE id = $1 AND rider_id = $2 FOR UPDATE',
@@ -259,8 +290,11 @@ export async function failTask(
     );
     if (taskResult.rows.length === 0) throw httpError('Task not found', 404);
     const task = taskResult.rows[0];
+    // Only the rider's own report makes a task 'failed', so the same report
+    // sent again (its answer was lost) is confirmed, without a second alert.
+    if (task.status === 'failed') return { task, alreadyDone: true };
     if (!['assigned', 'in_progress'].includes(task.status)) {
-      throw httpError(`Task is already ${task.status}`, 409);
+      throw httpError(closedTaskMessage(task.status), 409);
     }
 
     const updated = await client.query(
@@ -272,7 +306,7 @@ export async function failTask(
     );
 
     await syncRiderAvailability(riderId, client);
-    return { task: updated.rows[0] };
+    return { task: updated.rows[0], alreadyDone: false };
   });
 }
 

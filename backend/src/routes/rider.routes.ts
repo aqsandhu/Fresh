@@ -74,6 +74,9 @@ router.post('/tasks/:id/arrived', riderController.markArrived);
 // Proof-of-delivery photo (multipart field: delivery_proof; body stage=pickup|delivery).
 router.post('/tasks/:id/proof', uploadDeliveryProof, riderController.uploadProofOfDelivery);
 
+// An entry saved on the phone that the server refused — the office is told.
+router.post('/sync-issues', validate(riderSchemas.syncIssue), riderController.reportSyncIssue);
+
 // Call request (privacy protected)
 router.post(
   '/call-request',

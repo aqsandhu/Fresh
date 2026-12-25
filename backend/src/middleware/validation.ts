@@ -614,6 +614,16 @@ export const riderSchemas = {
   callRequest: Joi.object({
     order_id: commonSchemas.uuid.required(),
   }),
+
+  syncIssue: Joi.object({
+    entry_id: Joi.string().min(1).max(100).required(),
+    action: Joi.string().valid('pickup', 'deliver', 'fail', 'proof').required(),
+    task_id: Joi.string().max(64).allow('', null),
+    reference: Joi.string().max(60).allow('', null),
+    reason: Joi.string().trim().min(1).max(500).required(),
+    saved_at: Joi.date().iso().allow(null),
+    cash_amount: Joi.number().min(0).max(10_000_000).allow(null),
+  }),
 };
 
 // Shareholder portal validation schemas

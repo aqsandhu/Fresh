@@ -37,6 +37,7 @@ export interface AdminNotification {
     | 'restaurant:application'
     | 'ocp:shortage'
     | 'rider:task_failed'
+    | 'rider:sync_issue'
     | 'rider:arrived'
     | 'reconciliation:alert'
     | 'job:failed';
@@ -360,6 +361,27 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['atta-requests'] });
     };
 
+    // An entry saved on the rider's phone (a delivery with its cash, a pickup…)
+    // was refused — the order was cancelled, reassigned or closed meanwhile.
+    // Someone has to settle the goods / cash with the rider.
+    const handleRiderSyncIssue = (data: Record<string, unknown>) => {
+      const isAtta = !data.orderId && !!data.attaRequestId;
+      const item = buildNotification(
+        'rider:sync_issue',
+        {
+          ...data,
+          link: isAtta ? '/admin/atta-requests' : `/admin/orders${data.orderNumber ? `?search=${encodeURIComponent(String(data.orderNumber))}` : ''}`,
+        },
+        "Rider's entry was not recorded",
+        "A rider's delivery entry was refused — please check with the rider"
+      );
+      pushNotification(item);
+      playNotificationSound();
+      toast.error(item.message, { duration: 12000 });
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['atta-requests'] });
+    };
+
     // Restaurant orders have no customer app account — the office calls them.
     const handleRiderArrived = (data: Record<string, unknown>) => {
       const item = buildNotification(
@@ -415,6 +437,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       onSocketEvent('restaurant:application', handleRestaurantApplication);
       onSocketEvent('ocp:shortage', handleOcpShortage);
       onSocketEvent('rider:task_failed', handleRiderTaskFailed);
+      onSocketEvent('rider:sync_issue', handleRiderSyncIssue);
       onSocketEvent('rider:arrived', handleRiderArrived);
       onSocketEvent('reconciliation:alert', handleReconciliationAlert);
       onSocketEvent('job:failed', handleJobFailed);
@@ -439,6 +462,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       offSocketEvent('restaurant:application', handleRestaurantApplication);
       offSocketEvent('ocp:shortage', handleOcpShortage);
       offSocketEvent('rider:task_failed', handleRiderTaskFailed);
+      offSocketEvent('rider:sync_issue', handleRiderSyncIssue);
       offSocketEvent('rider:arrived', handleRiderArrived);
       offSocketEvent('reconciliation:alert', handleReconciliationAlert);
       offSocketEvent('job:failed', handleJobFailed);
