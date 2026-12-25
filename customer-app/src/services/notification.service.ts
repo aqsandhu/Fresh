@@ -47,7 +47,11 @@ class NotificationService {
     { token: string } | { token: null; reason: 'blocked' | 'unsupported' }
   > {
     const Notifications = getNotifications();
-    if (!Notifications || !Device.isDevice) return { token: null, reason: 'unsupported' };
+    // An iPhone simulator has no push address. An Android virtual phone has one
+    // when it comes with Google Play, so messages can be tested there.
+    if (!Notifications || (!Device.isDevice && Platform.OS !== 'android')) {
+      return { token: null, reason: 'unsupported' };
+    }
 
     // Android 13+ asks for permission only once the app has a channel, and a
     // message without a channel stays silent in the tray: make it first.

@@ -40,9 +40,11 @@ file in EAS as a *file* environment variable called `GOOGLE_SERVICES_JSON`
 iPhone needs none of this: it needs an Apple push key, which EAS makes when the
 owner signs in to Apple during the first iOS build.
 
-## Check on a real phone
+## Check on a phone
 
-Push does not work in Expo Go, and an emulator proves little. On a phone:
+Push does not work in Expo Go. A real phone is best; an Android virtual phone
+works when its system image is a **Google Play** one and a Google account is
+signed in on it. On the phone:
 
 1. Install the new build, sign in, allow notifications.
 2. Profile → Settings must **not** show "Phone notifications are off". If it

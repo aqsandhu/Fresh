@@ -4,7 +4,8 @@
 const mockApi = { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 jest.mock('../src/services/api', () => ({ __esModule: true, get default() { return mockApi; } }));
 jest.mock('@/lib/expoRuntime', () => ({ supportsRemotePush: () => true }));
-jest.mock('expo-device', () => ({ isDevice: true }));
+const mockDevice = { isDevice: true };
+jest.mock('expo-device', () => ({ get isDevice() { return mockDevice.isDevice; } }));
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { extra: { eas: { projectId: 'proj-1' } } } } }));
 const mockNotifications = {
   setNotificationHandler: jest.fn(),
@@ -65,6 +66,16 @@ describe('Android', () => {
     await notificationService.getPushToken({ ask: true });
     expect(steps).toEqual(['channel', 'ask', 'token']);
     expect(mockNotifications.setNotificationChannelAsync).toHaveBeenCalledWith('default', expect.objectContaining({ importance: 5 }));
+  });
+
+  it('an Android virtual phone with Google Play gets messages too (testing); an iPhone simulator cannot', async () => {
+    mockDevice.isDevice = false;
+    mockNotifications.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
+    mockNotifications.getExpoPushTokenAsync.mockResolvedValue({ data: 'T' });
+    await expect(notificationService.getPushToken({ ask: true })).resolves.toEqual({ token: 'T' });
+    (Platform as { OS: string }).OS = 'ios';
+    await expect(notificationService.getPushToken({ ask: true })).resolves.toEqual({ token: null, reason: 'unsupported' });
+    mockDevice.isDevice = true;
   });
 
   it('a quiet check never shows the permission question', async () => {
