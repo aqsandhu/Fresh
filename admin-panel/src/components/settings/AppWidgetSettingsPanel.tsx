@@ -15,8 +15,8 @@ const KIND_LABEL: Record<Article['kind'], string> = { offer: 'Offer', info: 'Inf
 /** The same words the app draws (customer-app/src/widgets/FreshBazarWidget.tsx). */
 const WidgetMock: React.FC<{ title: string; message: string; messageUr: string; buttonText: string; hasLink: boolean }> = (w) => (
   <div data-testid="widget-preview" className="mx-auto max-w-xs rounded-3xl bg-green-700 p-4 shadow-lg">
-    <p dir="auto" className="text-sm font-bold text-white"><span aria-hidden="true">🥬 </span>{w.title || 'Fresh Bazar'}</p>
-    {w.message && <p dir="auto" className="mt-2 text-xs text-green-50">{w.message}</p>}
+    <p dir="auto" className="text-start text-sm font-bold text-white"><span aria-hidden="true">🥬 </span>{w.title || 'Fresh Bazar'}</p>
+    {w.message && <p dir="auto" className="mt-2 text-start text-xs text-green-50">{w.message}</p>}
     {w.messageUr && <p className="mt-1 text-right text-xs text-green-50" dir="rtl">{w.messageUr}</p>}
     <span dir="auto" className="mt-3 inline-block rounded-full bg-white px-3 py-1 text-[11px] font-bold text-green-700">
       {w.buttonText || (w.hasLink ? 'تفصیل دیکھیں' : 'Shop Now')}

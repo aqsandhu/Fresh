@@ -83,7 +83,7 @@ export const Articles: React.FC = () => {
                 <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)}
                   options={[{ value: '', label: 'All' }, { value: 'published', label: 'Published' }, { value: 'draft', label: 'Draft' }]} />
               </div>
-              <p className="flex-1 text-sm text-gray-500">
+              <p className="basis-full text-sm text-gray-500 sm:flex-1 sm:basis-0">
                 {selectedCity ? `Posts of ${selectedCity.name} and the ones for all cities.` : 'Posts of every city.'} A change reaches the website within a minute or two.
               </p>
               {canManage && <Button onClick={() => setEditing(null)} leftIcon={<Plus className="h-4 w-4" />}>New post</Button>}
@@ -115,8 +115,8 @@ export const Articles: React.FC = () => {
                     <div className="flex flex-wrap items-start gap-4">
                       {a.coverUrl && <img src={a.coverUrl} alt="" className="h-16 w-24 rounded object-cover" />}
                       <div className="min-w-0 flex-1">
-                        <h3 dir="auto" className="font-semibold text-gray-900">{a.title}</h3>
-                        <p dir="auto" className="mt-1 line-clamp-2 text-sm text-gray-500">{a.excerpt}</p>
+                        <h3 dir="auto" className="text-start font-semibold text-gray-900">{a.title}</h3>
+                        <p dir="auto" className="mt-1 line-clamp-2 text-start text-sm text-gray-500">{a.excerpt}</p>
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           <Badge size="sm" variant={KIND[a.kind].variant}>{KIND[a.kind].label}</Badge>
                           <Badge size="sm" variant={a.status === 'published' ? 'success' : 'default'}>{a.status === 'published' ? 'Published' : 'Draft'}</Badge>

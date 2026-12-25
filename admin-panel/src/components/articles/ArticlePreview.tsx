@@ -19,7 +19,7 @@ export const ArticlePreview: React.FC<{
   const urdu = language === 'ur';
   return (
     <div dir={urdu ? 'rtl' : 'ltr'} lang={language} data-testid="article-preview"
-      className={`rounded-lg border border-gray-200 bg-white p-5 text-gray-800 space-y-4 break-words ${urdu ? 'leading-9' : 'leading-7'}`}>
+      className={`rounded-lg border border-gray-200 bg-white p-5 text-start text-gray-800 space-y-4 break-words ${urdu ? 'leading-9' : 'leading-7'}`}>
       <h2 className="text-2xl font-bold text-gray-900">{title || (urdu ? 'عنوان' : 'Title')}</h2>
       {offerEndsOn && (
         <p className="rounded bg-amber-100 px-3 py-1 font-semibold text-amber-900">
