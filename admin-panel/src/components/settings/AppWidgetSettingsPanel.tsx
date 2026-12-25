@@ -1,199 +1,193 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Smartphone, Save, RotateCcw, Eye, Lightbulb, ShoppingBag } from 'lucide-react';
+import { AlertCircle, Eye, Lightbulb, Loader2, Save, Smartphone, Undo2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { appWidgetService, type AppWidgetSettings } from '@/services/appWidget.service';
+import { Select } from '@/components/ui/Select';
+import { useCityContext } from '@/context/CityContext';
+import { articleService, type Article } from '@/services/article.service';
+import { appWidgetService, type AppWidgetForm, type AppWidgetSettings } from '@/services/appWidget.service';
 
-const EMPTY: AppWidgetSettings = { enabled: true, title: '', message: '', messageUr: '' };
+const KIND_LABEL: Record<Article['kind'], string> = { offer: 'Offer', info: 'Info', blog: 'Blog' };
+
+/** The same words the app draws (customer-app/src/widgets/FreshBazarWidget.tsx). */
+const WidgetMock: React.FC<{ title: string; message: string; messageUr: string; buttonText: string; hasLink: boolean }> = (w) => (
+  <div data-testid="widget-preview" className="mx-auto max-w-xs rounded-3xl bg-green-700 p-4 shadow-lg">
+    <p dir="auto" className="text-sm font-bold text-white"><span aria-hidden="true">🥬 </span>{w.title || 'Fresh Bazar'}</p>
+    {w.message && <p dir="auto" className="mt-2 text-xs text-green-50">{w.message}</p>}
+    {w.messageUr && <p className="mt-1 text-right text-xs text-green-50" dir="rtl">{w.messageUr}</p>}
+    <span dir="auto" className="mt-3 inline-block rounded-full bg-white px-3 py-1 text-[11px] font-bold text-green-700">
+      {w.buttonText || (w.hasLink ? 'تفصیل دیکھیں' : 'Shop Now')}
+    </span>
+  </div>
+);
 
 /**
- * Android home-screen widget content (customer app). Global — one widget for
- * all cities. Includes written guidelines for the team.
+ * What the customer app's home-screen widget shows: general (no city chosen,
+ * super admin) or one city's own. The form appears only once THAT city's
+ * values are here, so saving can never put one city's text into another.
  */
 export const AppWidgetSettingsPanel: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
-  const queryClient = useQueryClient();
-  const [form, setForm] = useState<AppWidgetSettings>(EMPTY);
-
-  const { data } = useQuery({
-    queryKey: ['appWidgetSettings'],
+  const { selectedCityId } = useCityContext();
+  const { data, isError, isFetching, refetch } = useQuery({
+    queryKey: ['appWidgetSettings', selectedCityId],
     queryFn: appWidgetService.get,
+    staleTime: 0,
   });
+  const ready = data && (data.cityId ?? '') === (selectedCityId ?? '');
 
-  useEffect(() => {
-    if (data) setForm(data);
-  }, [data]);
+  if (isError && !ready) {
+    return (
+      <Card>
+        <div role="alert" className="py-10 text-center">
+          <AlertCircle className="mx-auto mb-2 h-8 w-8 text-red-500" />
+          <p className="mb-3 text-gray-700">The widget could not be loaded.</p>
+          <Button onClick={() => refetch()}>Try again</Button>
+        </div>
+      </Card>
+    );
+  }
+  if (!ready) {
+    return (
+      <div className="flex justify-center py-16" role="status" aria-label="Loading" aria-busy={isFetching}>
+        <Loader2 className="h-7 w-7 animate-spin text-primary-600" />
+      </div>
+    );
+  }
+  return <WidgetEditor key={selectedCityId || 'all'} saved={data} canEdit={canEdit} />;
+};
 
-  const updateMutation = useMutation({
-    mutationFn: appWidgetService.update,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['appWidgetSettings'] });
-      toast.success('App widget settings updated');
-    },
-    onError: (error: Error) => toast.error(error.message || 'Failed to update widget settings'),
+const formOf = (s: AppWidgetSettings): AppWidgetForm => ({
+  enabled: s.enabled, title: s.title, message: s.message, messageUr: s.messageUr, buttonText: s.buttonText, articleId: s.articleId,
+});
+
+const WidgetEditor: React.FC<{ saved: AppWidgetSettings; canEdit: boolean }> = ({ saved, canEdit }) => {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState<AppWidgetForm>(() => formOf(saved));
+  const set = <K extends keyof AppWidgetForm>(key: K, value: AppWidgetForm[K]) => setForm((p) => ({ ...p, [key]: value }));
+
+  // Only posts customers can open now can be put on the widget.
+  const { data: posts } = useQuery({
+    queryKey: ['admin-articles', 'for-widget', saved.cityId],
+    queryFn: () => articleService.list({ status: 'published', limit: 100 }),
+    enabled: canEdit,
   });
+  const choices = (posts?.items ?? []).filter((a) => !a.offerEnded && (saved.cityId !== null || a.cityId === null));
+  const current = saved.article && !choices.some((a) => a.id === saved.article?.id) ? saved.article : null;
+
+  const done = (message: string) => (next: AppWidgetSettings) => {
+    setForm(formOf(next));
+    queryClient.invalidateQueries({ queryKey: ['appWidgetSettings'] });
+    toast.success(message);
+  };
+  const update = useMutation({ mutationFn: appWidgetService.update, onSuccess: done('Widget saved') });
+  const reset = useMutation({ mutationFn: appWidgetService.reset, onSuccess: done('This city shows the general widget again') });
+
+  const choose = (id: string) => {
+    const a = choices.find((x) => x.id === id);
+    if (!a) {
+      set('articleId', id || null);
+      return;
+    }
+    // The post's own words, in the line of its language; still editable.
+    setForm((p) => ({
+      ...p,
+      articleId: a.id,
+      message: a.language === 'en' ? a.title.slice(0, 140) : '',
+      messageUr: a.language === 'ur' ? a.title.slice(0, 140) : '',
+    }));
+  };
+
+  const place = saved.cityId ? saved.cityName ?? 'this city' : 'all cities';
+  const stale = saved.article !== null && !saved.article.live;
+  const busy = update.isPending || reset.isPending;
 
   return (
     <div className="max-w-4xl space-y-6">
-      {/* Live Preview — Android widget mock */}
       <Card>
-        <div className="p-4">
-          <div className="flex items-center gap-2 mb-3">
-            <Eye className="w-5 h-5 text-gray-500" />
-            <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">
-              Widget Preview
-            </h3>
-          </div>
-          <div className="mx-auto max-w-xs rounded-3xl bg-gradient-to-br from-green-600 to-green-800 p-4 shadow-lg">
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-base">
-                🥬
-              </span>
-              <p className="text-sm font-bold text-white">{form.title || 'Fresh Bazar'}</p>
-            </div>
-            <p className="mt-2 text-xs text-green-50">
-              {form.message || 'Taza sabzi & fruits — free delivery on Rs. 500+'}
+        <div className="flex items-start gap-3">
+          <Smartphone className="mt-0.5 h-5 w-5 text-primary-600" />
+          <div className="text-sm text-gray-600">
+            <p className="font-semibold text-gray-900">
+              {saved.cityId ? `Widget of ${place}` : 'General widget (every city that has none of its own)'}
             </p>
-            <p className="mt-1 text-xs text-green-100 text-right" dir="rtl">
-              {form.messageUr || 'تازہ سبزیاں اور پھل — آپ کے دروازے پر'}
-            </p>
-            <span className="mt-3 inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-green-700">
-              <ShoppingBag className="w-3 h-3" />
-              Shop Now
-            </span>
+            {saved.cityId && (
+              <p className="mt-1">
+                {saved.hasOwn ? `${place} has its own widget.` : `${place} shows the general widget now. Saving here gives it one of its own.`}
+              </p>
+            )}
           </div>
-          <p className="mt-2 text-center text-xs text-gray-400">
-            Tapping the widget opens the Fresh Bazar app.
-          </p>
         </div>
       </Card>
 
-      {/* Edit Form */}
+      {stale && (
+        <div role="alert" className="flex gap-3 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">
+          <AlertCircle className="h-5 w-5 shrink-0" />
+          <p>
+            &quot;<bdi>{saved.article?.title}</bdi>&quot; can no longer be opened (the offer ended or the post was taken down), so phones show
+            &quot;<bdi>{saved.live.message || saved.live.messageUr || saved.live.title}</bdi>&quot; instead. Choose another post or change the text.
+          </p>
+        </div>
+      )}
+
       <Card>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            updateMutation.mutate(form);
-          }}
-          className="space-y-6"
-        >
-          <div className="flex items-center space-x-3">
-            <div className="p-2 bg-green-100 rounded-lg">
-              <Smartphone className="w-5 h-5 text-green-600" />
-            </div>
-            <div>
-              <h3 className="text-lg font-medium text-gray-900">App Home-Screen Widget</h3>
-              <p className="text-sm text-gray-500">
-                Content of the Android widget customers can add from the app (global — same
-                for all cities)
-              </p>
-            </div>
-          </div>
+        <div className="mb-3 flex items-center gap-2 text-gray-700">
+          <Eye className="h-5 w-5" /><h3 className="text-sm font-semibold uppercase tracking-wide">Preview</h3>
+        </div>
+        <WidgetMock {...form} hasLink={form.articleId !== null} />
+        <p className="mt-2 text-center text-xs text-gray-500">
+          {form.articleId ? 'A tap opens the chosen post in the app.' : 'A tap opens the app.'}
+        </p>
+      </Card>
 
-          <label className="flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.enabled}
-              onChange={(e) => setForm((p) => ({ ...p, enabled: e.target.checked }))}
-              className="w-4 h-4 text-green-600 rounded focus:ring-green-500"
+      <Card>
+        <form onSubmit={(e) => { e.preventDefault(); update.mutate(form); }}>
+          <fieldset disabled={!canEdit || busy} className="space-y-5">
+            <legend className="mb-3 text-lg font-medium text-gray-900">What the widget shows</legend>
+            <label className="flex cursor-pointer items-center gap-3">
+              <input type="checkbox" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} className="h-4 w-4 rounded text-green-600 focus:ring-green-500" />
+              <span className="text-sm font-medium text-gray-900">Offer the widget to customers in {place}</span>
+            </label>
+            <Select
+              label="Offer or information it opens"
+              value={form.articleId ?? ''}
+              onChange={(e) => choose(e.target.value)}
+              options={[
+                { value: '', label: 'None: a tap opens the shop' },
+                ...(current ? [{ value: current.id, label: `${current.title}${current.live ? '' : ' (not available now)'}` }] : []),
+                ...choices.map((a) => ({ value: a.id, label: `${KIND_LABEL[a.kind]}: ${a.title}` })),
+              ]}
+              helperText={choices.length === 0 ? 'Publish a post under Info & Blog first; it then appears here.' : 'Choosing one fills in its title below; change the words if you like.'}
             />
-            <span className="text-sm font-medium text-gray-900">
-              Widget enabled (customers see the &quot;Home Screen Widget&quot; option in the app)
-            </span>
-          </label>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div>
-              <Input
-                label="Widget Title"
-                value={form.title}
-                onChange={(e) => setForm((p) => ({ ...p, title: e.target.value.slice(0, 60) }))}
-                placeholder="Fresh Bazar"
-              />
-              <p className="mt-1 text-xs text-gray-400">Short — 2 or 3 words look best</p>
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              <Input label="Widget title" dir="auto" maxLength={60} value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="Fresh Bazar" helperText="Two or three words look best." />
+              <Input label="Button" dir="auto" maxLength={24} value={form.buttonText} onChange={(e) => set('buttonText', e.target.value)} placeholder={form.articleId ? 'تفصیل دیکھیں' : 'Shop Now'} helperText="Left empty, the grey words are used." />
+              <Input label="Line in Urdu" dir="rtl" maxLength={140} value={form.messageUr} onChange={(e) => set('messageUr', e.target.value)} placeholder="تازہ سبزیاں اور پھل، آپ کے دروازے پر" />
+              <Input label="Line in English / Roman Urdu" dir="auto" maxLength={140} value={form.message} onChange={(e) => set('message', e.target.value)} placeholder="Taza sabzi aur phal, aap ke ghar tak" />
             </div>
-            <div>
-              <Input
-                label="Message (English/Roman)"
-                value={form.message}
-                onChange={(e) => setForm((p) => ({ ...p, message: e.target.value.slice(0, 140) }))}
-                placeholder="Taza sabzi & fruits — free delivery on Rs. 500+"
-              />
-              <p className="mt-1 text-xs text-gray-400">One line; offers and timings work well</p>
+            <div className="flex flex-wrap items-center justify-end gap-3 border-t border-gray-200 pt-4">
+              {saved.cityId && saved.hasOwn && (
+                <Button type="button" variant="outline" leftIcon={<Undo2 className="h-4 w-4" />}
+                  onClick={() => { if (window.confirm(`Remove the widget text of ${place}? It will show the general widget again.`)) reset.mutate(); }}>
+                  Use the general widget
+                </Button>
+              )}
+              <Button type="submit" isLoading={update.isPending} leftIcon={<Save className="h-4 w-4" />}>Save widget</Button>
             </div>
-            <div className="md:col-span-2">
-              <Input
-                label="Message (Urdu)"
-                value={form.messageUr}
-                onChange={(e) =>
-                  setForm((p) => ({ ...p, messageUr: e.target.value.slice(0, 140) }))
-                }
-                placeholder="تازہ سبزیاں اور پھل — آپ کے دروازے پر"
-                dir="rtl"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-200">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => data && setForm(data)}
-              leftIcon={<RotateCcw className="w-4 h-4" />}
-            >
-              Reset
-            </Button>
-            <Button
-              type="submit"
-              isLoading={updateMutation.isPending}
-              leftIcon={<Save className="w-4 h-4" />}
-              disabled={!canEdit}
-            >
-              Save Widget Settings
-            </Button>
-          </div>
+          </fieldset>
         </form>
       </Card>
 
-      {/* Guidelines */}
       <Card>
-        <div className="p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <Lightbulb className="w-5 h-5 text-amber-500" />
-            <h3 className="text-base font-semibold text-gray-900">Widget Guidelines</h3>
-          </div>
-          <ul className="list-disc space-y-2 pl-5 text-sm text-gray-600">
-            <li>
-              <span className="font-medium text-gray-800">What it is:</span> a small Fresh
-              Bazar card on the customer&apos;s Android home screen showing the title and
-              messages above; tapping it opens the app.
-            </li>
-            <li>
-              <span className="font-medium text-gray-800">How customers add it:</span> in the
-              app, Profile → <em>Home Screen Widget</em> → the app asks their permission and
-              Android places the widget automatically (Android 8+). On older phones they can
-              long-press the home screen → Widgets → Fresh Bazar.
-            </li>
-            <li>
-              <span className="font-medium text-gray-800">When content updates:</span> the
-              widget refreshes with the latest text every time the customer opens the app,
-              and periodically in the background.
-            </li>
-            <li>
-              <span className="font-medium text-gray-800">Writing tips:</span> keep the title
-              2–3 words and each message one line. Lead with the offer (e.g.&nbsp;
-              <em>&quot;Aaj ki offer: 10% off fruits&quot;</em>). Urdu line is shown to
-              everyone — keep it friendly and short.
-            </li>
-            <li>
-              <span className="font-medium text-gray-800">Disable switch:</span> turning the
-              widget off hides the option inside the app; widgets already on customers&apos;
-              home screens keep showing the default branding until re-enabled.
-            </li>
-          </ul>
-        </div>
+        <div className="mb-3 flex items-center gap-2"><Lightbulb className="h-5 w-5 text-amber-500" /><h3 className="font-semibold text-gray-900">Good to know</h3></div>
+        <ul className="list-disc space-y-2 pl-5 text-sm text-gray-600">
+          <li>Android does not let any app place a widget without the customer&apos;s agreement. The app asks by itself, once, with Android&apos;s own question; one tap on Add places it. Later they can add it from Profile, and remove it like any widget.</li>
+          <li>Phones pick up a change when the app is opened, and otherwise by themselves within a few hours.</li>
+          <li>When an offer&apos;s last day has passed, or its post is taken down, the widget stops showing it by itself.</li>
+          <li>iPhones have no Fresh Bazar widget.</li>
+        </ul>
       </Card>
     </div>
   );
