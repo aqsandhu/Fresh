@@ -77,6 +77,19 @@ class NotificationService {
     return { token: data };
   }
 
+  /**
+   * This phone stops receiving messages: its push address is given up on the
+   * phone itself, without our server. The next getPushToken gets a new one.
+   */
+  async stopRemoteMessages(): Promise<void> {
+    const Notifications = getNotifications();
+    if (!Notifications) return;
+    // Off first: otherwise Expo ties the next address the phone gets to the old
+    // registration by itself, and the messages come back.
+    await Notifications.setAutoServerRegistrationEnabledAsync(false);
+    await Notifications.unregisterForNotificationsAsync();
+  }
+
   /** The phone got a new address (app data restored, Google renewed it). */
   addPushTokenListener(handler: () => void): () => void {
     const Notifications = getNotifications();

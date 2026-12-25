@@ -1,5 +1,6 @@
 import { notificationService } from '@services/notification.service';
 import { setRegisteredPushToken } from '@/lib/pushToken';
+import { finishPendingSignOut } from '@/lib/pendingSignOut';
 
 /**
  * Can this phone show our messages?
@@ -13,6 +14,7 @@ export type PushState = 'on' | 'blocked' | 'not-set-up' | 'offline' | 'unsupport
 
 let state: PushState = 'unknown';
 let running: Promise<PushState> | null = null;
+let silencing: Promise<void> | null = null;
 
 export const getPushState = (): PushState => state;
 
@@ -22,10 +24,27 @@ export function resetPushState(): void {
 }
 
 /**
+ * Signed out without the server knowing: this phone gives up its push address,
+ * so the last customer's messages have nowhere to go. Never throws.
+ */
+export function silenceThisPhone(): Promise<void> {
+  silencing ??= (running ?? Promise.resolve())
+    .then(() => notificationService.stopRemoteMessages())
+    .catch((error) => console.warn('This phone could not be taken off notifications yet:', error))
+    .finally(() => {
+      silencing = null;
+    });
+  return silencing;
+}
+
+/**
  * Tell the server which phone to notify. `ask` shows the phone's permission
  * question if it was not answered yet. Never throws.
  */
 export function registerThisPhone({ ask }: { ask: boolean }): Promise<PushState> {
+  // A quick sign-in after a sign-out: the old address must be gone first, or the
+  // new customer would be registered with it.
+  if (silencing) return silencing.then(() => registerThisPhone({ ask }));
   if (!running) {
     running = register(ask).finally(() => {
       running = null;
@@ -36,6 +55,12 @@ export function registerThisPhone({ ask }: { ask: boolean }): Promise<PushState>
 
 async function register(ask: boolean): Promise<PushState> {
   try {
+    // First the sign-out that is still owed: finished later, it would take this
+    // phone off the list again when the same customer has signed in.
+    if (!(await finishPendingSignOut())) {
+      state = 'offline';
+      return state;
+    }
     const result = await notificationService.getPushToken({ ask });
     if (result.token === null) {
       state = result.reason;

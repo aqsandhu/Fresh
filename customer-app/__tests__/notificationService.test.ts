@@ -17,6 +17,8 @@ const mockNotifications = {
   cancelAllScheduledNotificationsAsync: jest.fn(),
   setNotificationChannelAsync: jest.fn(async () => undefined),
   AndroidImportance: { MAX: 5 },
+  setAutoServerRegistrationEnabledAsync: jest.fn(),
+  unregisterForNotificationsAsync: jest.fn(),
   addNotificationResponseReceivedListener: jest.fn(),
   getLastNotificationResponse: jest.fn(),
   clearLastNotificationResponse: jest.fn(),
@@ -50,6 +52,14 @@ describe('push registration', () => {
     mockApi.post.mockRejectedValueOnce(new Error('down'));
     await expect(notificationService.sendPushTokenToServer('tok')).resolves.toMatchObject({ success: false });
   });
+});
+
+it('going quiet: Expo stops renewing the address first, then the phone gives it up', async () => {
+  await notificationService.stopRemoteMessages();
+  const { setAutoServerRegistrationEnabledAsync: auto, unregisterForNotificationsAsync: giveUp } = mockNotifications;
+  expect(auto).toHaveBeenCalledWith(false);
+  expect(giveUp).toHaveBeenCalledTimes(1);
+  expect(auto.mock.invocationCallOrder[0]).toBeLessThan(giveUp.mock.invocationCallOrder[0]);
 });
 
 describe('Android', () => {

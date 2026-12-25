@@ -9,9 +9,12 @@ import Toast from 'react-native-toast-message';
 import { RootStackParamList } from '@app-types';
 import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
 import PinInput from '@components/auth/PinInput';
+import { Button } from '@components/common/Button';
 import { FormError } from '@components/auth/FormError';
 import { useAuthStore } from '@store';
+import { authService } from '@services/auth.service';
 import { maskPhone, PIN_STALE_MS } from '@/lib/phoneStorage';
+import { e164ToLocalPk } from '@/lib/phoneAutoFill';
 
 interface Props {
   thresholdMs?: number;
@@ -20,10 +23,12 @@ interface Props {
 
 export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, children }) => {
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { user, isAuthenticated, pinVerifiedAt, verifyWithPin } = useAuthStore();
+  const { user, isAuthenticated, pinVerifiedAt, verifyWithPin, sendOtp } = useAuthStore();
   const [pin, setPin] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [error, setError] = useState('');
+  /** The server says this account has no PIN: there is nothing to ask for. */
+  const [noPin, setNoPin] = useState(false);
   const [stale, setStale] = useState(() => {
     if (!pinVerifiedAt) return true;
     return Date.now() - pinVerifiedAt > thresholdMs;
@@ -36,6 +41,25 @@ export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, chi
     }
     setStale(Date.now() - pinVerifiedAt > thresholdMs);
   }, [pinVerifiedAt, thresholdMs]);
+
+  // "Skip for now" on Set PIN, or an account from before PINs: asking for a PIN
+  // that does not exist locked the customer out of checkout. Offline the PIN is
+  // asked as before.
+  const askingPhone = isAuthenticated && stale ? user?.phone : undefined;
+  useEffect(() => {
+    setNoPin(false);
+    if (!askingPhone) return;
+    let cancelled = false;
+    authService
+      .pinStatus(askingPhone)
+      .then((status) => {
+        if (!cancelled) setNoPin(status.data?.exists === true && status.data.hasPin === false);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [askingPhone]);
 
   const handleVerify = async (entered: string) => {
     if (!user?.phone) {
@@ -58,6 +82,23 @@ export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, chi
     }
   };
 
+  /** Code → a NEW PIN → back here (the new PIN also opens this page). */
+  const handleForgotPin = async (phone: string) => {
+    setError('');
+    setIsVerifying(true);
+    try {
+      const { channel } = await sendOtp(phone);
+      rootNavigation.navigate('Auth', {
+        screen: 'OTP',
+        params: { phone, userExists: true, purpose: 'resetPin', channel },
+      });
+    } catch (errCaught: unknown) {
+      setError(asCaughtError(errCaught).message || 'Could not send the code. Please try again.');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
   // Guests are NOT bounced to a login screen — they stay on checkout and sign
   // in via the inline CheckoutAuthPanel (website parity).
   if (!isAuthenticated || !user?.phone) {
@@ -68,6 +109,9 @@ export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, chi
     return <>{children}</>;
   }
 
+  // The sign-in screens work with 03XXXXXXXXX.
+  const localPhone = e164ToLocalPk(user.phone) ?? user.phone;
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.card}>
@@ -75,14 +119,29 @@ export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, chi
           <MaterialIcons name="verified-user" size={32} color={COLORS.primary700} />
         </View>
         <Text style={styles.title}>Welcome back</Text>
-        <Text style={styles.subtitle}>Enter your 4-digit PIN to continue</Text>
+        <Text style={styles.subtitle}>
+          {noPin ? 'Your account has no PIN yet. Choose one to continue.' : 'Enter your 4-digit PIN to continue'}
+        </Text>
         <Text style={styles.phone}>{maskPhone(user.phone)}</Text>
-        <PinInput value={pin} onChange={setPin} onComplete={handleVerify} disabled={isVerifying} hasError={!!error} />
-        <FormError message={error} />
+        {noPin ? (
+          <Button
+            title="Set your PIN"
+            size="large"
+            onPress={() => rootNavigation.navigate('Auth', { screen: 'SetPin', params: { phone: localPhone } })}
+          />
+        ) : (
+          <>
+            <PinInput value={pin} onChange={setPin} onComplete={handleVerify} disabled={isVerifying} hasError={!!error} />
+            <FormError message={error} />
+            <TouchableOpacity style={styles.linkBtn} onPress={() => void handleForgotPin(localPhone)} disabled={isVerifying}>
+              <Text style={styles.linkText}>Forgot PIN? Set a new one with a code</Text>
+            </TouchableOpacity>
+          </>
+        )}
         {isVerifying && (
           <View style={styles.verifyingRow}>
             <ActivityIndicator size="small" color={COLORS.primary600} />
-            <Text style={styles.verifyingText}>Verifying…</Text>
+            <Text style={styles.verifyingText}>Please wait…</Text>
           </View>
         )}
         <TouchableOpacity

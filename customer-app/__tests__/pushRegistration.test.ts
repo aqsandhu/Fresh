@@ -1,9 +1,11 @@
 // Point 10 of the owner's list: phone notifications. Why a phone gets none is
 // now known (and shown in Settings) instead of being swallowed.
-const mockService = { getPushToken: jest.fn(), sendPushTokenToServer: jest.fn() };
+const mockService = { getPushToken: jest.fn(), sendPushTokenToServer: jest.fn(), stopRemoteMessages: jest.fn(async () => undefined) };
+const mockFinish = jest.fn(async () => true);
+jest.mock('@/lib/pendingSignOut', () => ({ finishPendingSignOut: () => mockFinish() }));
 jest.mock('@services/notification.service', () => ({ get notificationService() { return mockService; } }));
 
-import { getPushState, registerThisPhone, resetPushState } from '@/lib/pushRegistration';
+import { getPushState, registerThisPhone, resetPushState, silenceThisPhone } from '@/lib/pushRegistration';
 import { getRegisteredPushToken } from '@/lib/pushToken';
 
 beforeEach(() => {
@@ -47,4 +49,34 @@ it('two calls at once register once', async () => {
   mockService.sendPushTokenToServer.mockResolvedValue({ success: true });
   await Promise.all([registerThisPhone({ ask: true }), registerThisPhone({ ask: false })]);
   expect(mockService.getPushToken).toHaveBeenCalledTimes(1);
+});
+
+it('a sign-out still owed to the server goes first; until then the phone is not registered', async () => {
+  // Afterwards it would take this phone off the list again for the same customer.
+  mockFinish.mockResolvedValueOnce(false);
+  await expect(registerThisPhone({ ask: true })).resolves.toBe('offline'); // = tried again later
+  expect(mockService.getPushToken).not.toHaveBeenCalled();
+});
+
+it('signing in right after an offline sign-out waits until the old address is gone', async () => {
+  const steps: string[] = [];
+  let gone: () => void = () => undefined;
+  mockService.stopRemoteMessages.mockImplementationOnce(async () => {
+    await new Promise<void>((r) => { gone = r; });
+    steps.push('old address gone');
+    return undefined;
+  });
+  mockService.getPushToken.mockImplementation(async () => { steps.push('new address'); return { token: 'T2' }; });
+  mockService.sendPushTokenToServer.mockResolvedValue({ success: true });
+  void silenceThisPhone();
+  const registered = registerThisPhone({ ask: true });
+  await new Promise((r) => setTimeout(r, 0));
+  gone();
+  await expect(registered).resolves.toBe('on');
+  expect(steps).toEqual(['old address gone', 'new address']);
+});
+
+it('a phone that cannot give up its address right now does not break the sign-out', async () => {
+  mockService.stopRemoteMessages.mockRejectedValueOnce(new Error('SERVICE_NOT_AVAILABLE'));
+  await expect(silenceThisPhone()).resolves.toBeUndefined();
 });

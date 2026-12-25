@@ -3,6 +3,8 @@
 // auth service sends exactly what the API expects.
 const mockApi = { get: jest.fn(), post: jest.fn(), put: jest.fn() };
 jest.mock('@services/api', () => ({ __esModule: true, get default() { return mockApi; }, handleApiError: (e: Error) => e }));
+const mockSilence = jest.fn(async () => undefined);
+jest.mock('@/lib/pushRegistration', () => ({ silenceThisPhone: () => mockSilence() }));
 const mockTokens = { refresh: 'refresh-1' as string | null };
 jest.mock('@/lib/secureTokens', () => ({
   storeTokens: jest.fn(async () => undefined),
@@ -16,6 +18,8 @@ jest.mock('@services/socket.service', () => ({ socketService: { disconnect: jest
 import { authService } from '@services/auth.service';
 import { useAuthStore } from '@/store/authStore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { PinSavedError } from '@/lib/pinSavedError';
 import { setRegisteredPushToken } from '@/lib/pushToken';
 import { STORAGE_KEYS } from '@utils/constants';
 
@@ -102,6 +106,23 @@ describe('auth store', () => {
     expect(store().isAuthenticated).toBe(true);
   });
 
+  it('a sign-up counts as just checked: checkout does not ask for a PIN that is not there yet', async () => {
+    mockApi.post.mockResolvedValue(authOk);
+    await store().register('0300', '123456', 'Ali');
+    expect(store().pinVerifiedAt).not.toBeNull();
+  });
+
+  it('new PIN saved but the sign-in after it failed: said so (a retry would only answer "expired")', async () => {
+    mockApi.post.mockResolvedValueOnce({ data: { success: true, data: { ok: true } } }).mockRejectedValueOnce(new Error('No internet'));
+    const failure = await store().resetPinAndLogin('0300', '123456', '4321').catch((e: Error) => e);
+    expect(failure).toBeInstanceOf(PinSavedError);
+    expect((failure as Error).message).toBe('Your PIN was changed. Enter your new PIN to sign in. (No internet)');
+    expect(store()).toMatchObject({ isAuthenticated: false, isLoading: false });
+    // the reset itself refused: the plain reason, the PIN is not changed
+    mockApi.post.mockRejectedValueOnce(new Error('Invalid code'));
+    await expect(store().resetPinAndLogin('0300', '1', '4321')).rejects.not.toBeInstanceOf(PinSavedError);
+  });
+
   it('a refused code leaves the customer signed out (and not stuck loading)', async () => {
     mockApi.post.mockRejectedValue(new Error('Invalid code'));
     await expect(store().verifyOTP('0300', '000000')).rejects.toThrow('Invalid code');
@@ -164,6 +185,28 @@ describe('auth store', () => {
     mockApi.post.mockResolvedValue({ data: { success: true } });
     await authService.logout();
     expect(mockApi.post).toHaveBeenCalledWith('/auth/logout', { refreshToken: 'refresh-1', pushToken: 'ExponentPushToken[x]' });
+  });
+
+  it('signing out while the server is unreachable: the phone goes quiet and the sign-out is kept for later', async () => {
+    const keep = SecureStore.setItemAsync as jest.Mock;
+    keep.mockClear();
+    mockSilence.mockClear();
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await setRegisteredPushToken('ExponentPushToken[x]');
+    useAuthStore.setState({ user: user as never, isAuthenticated: true });
+    mockApi.post.mockRejectedValue(new Error('No internet')); // no status = no answer
+    await store().logout();
+    expect(store().isAuthenticated).toBe(false);
+    expect(mockSilence).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(keep.mock.calls[0][1])).toEqual({ refreshToken: 'refresh-1', pushToken: 'ExponentPushToken[x]' });
+
+    // the server answered: nothing is left over
+    keep.mockClear();
+    mockSilence.mockClear();
+    mockApi.post.mockResolvedValue({ data: { success: true } });
+    await store().logout();
+    expect(keep).not.toHaveBeenCalled();
+    expect(mockSilence).not.toHaveBeenCalled();
   });
 
   it('the token never goes into the persisted blob', () => {

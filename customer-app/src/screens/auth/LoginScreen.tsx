@@ -27,6 +27,7 @@ import { clearLastPhone, getLastPhone, isPinPhone, maskPhone, rememberPinPhone }
 import { getDevicePhoneNumber } from '@/lib/phoneAutoFill';
 import Toast from 'react-native-toast-message';
 import { isWeakPin, WEAK_PIN_MESSAGE } from '@/lib/pinStrength';
+import { PinSavedError } from '@/lib/pinSavedError';
 
 type Step = 'phone' | 'pin' | 'newPin';
 
@@ -255,6 +256,13 @@ export const LoginScreen: React.FC = () => {
       setPinError(err.message || 'Failed to reset PIN. Please try again.');
       setNewPin('');
       setNewPinConfirm('');
+      // Saved, only the sign-in failed: the code is used up, the new PIN works.
+      if (errCaught instanceof PinSavedError) {
+        await rememberPinPhone(phone);
+        setResetCode('');
+        setPin('');
+        setStep('pin');
+      }
       // The code / pass is used up or too old: only a new code helps.
       if (err.statusCode === 401) setStep('pin');
     }

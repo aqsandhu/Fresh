@@ -1,6 +1,8 @@
 import apiClient, { handleApiError } from './api';
 import { getStoredRefreshToken } from '@/lib/secureTokens';
 import { forgetRegisteredPushToken, getRegisteredPushToken } from '@/lib/pushToken';
+import { rememberPendingSignOut, signOutNotDone } from '@/lib/pendingSignOut';
+import { silenceThisPhone } from '@/lib/pushRegistration';
 import { ApiResponse, User } from '@app-types';
 
 export interface SendOtpRequest {
@@ -46,7 +48,8 @@ export interface AuthResponse {
   /** Code sign-in only: whether the account has a PIN. */
   hasPin?: boolean;
 }
-
+
+
 /** Profile fields the server takes in its own (snake_case) names. */
 interface ProfileUpdate {
   full_name?: string;
@@ -122,23 +125,26 @@ class AuthService {
   }
 
   async logout(): Promise<ApiResponse<{ message: string }>> {
+    // Send the refresh token so the server revokes THIS session (an empty
+    // body revoked nothing — the token kept working after sign-out).
+    const refreshToken = await getStoredRefreshToken();
+    // …and this phone's push token, or the next person signing in here would
+    // keep getting this customer's order messages.
+    const pushToken = await getRegisteredPushToken();
+    const details = { ...(refreshToken ? { refreshToken } : {}), ...(pushToken ? { pushToken } : {}) };
     try {
-      // Send the refresh token so the server revokes THIS session (an empty
-      // body revoked nothing — the token kept working after sign-out).
-      const refreshToken = await getStoredRefreshToken();
-      // …and this phone's push token, or the next person signing in here would
-      // keep getting this customer's order messages.
-      const pushToken = await getRegisteredPushToken();
-      const response = await apiClient.post(
-        '/auth/logout',
-        refreshToken || pushToken
-          ? { ...(refreshToken ? { refreshToken } : {}), ...(pushToken ? { pushToken } : {}) }
-          : undefined
-      );
+      const response = await apiClient.post('/auth/logout', refreshToken || pushToken ? details : undefined);
       await forgetRegisteredPushToken();
       return response.data;
     } catch (error) {
-      throw handleApiError(error);
+      const failure = handleApiError(error);
+      if (signOutNotDone(failure.statusCode)) {
+        // The customer is signed out here all the same: the phone goes quiet by
+        // itself, and the server is told when it can be reached.
+        await rememberPendingSignOut(details);
+        void silenceThisPhone();
+      }
+      throw failure;
     }
   }
 

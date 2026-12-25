@@ -13,6 +13,8 @@ import {
 import { registerSessionHandlers } from '@/lib/sessionEvents';
 import { socketService } from '@services/socket.service';
 import { toAppUser } from '@/lib/userShape';
+import { asCaughtError } from '@/lib/caughtError';
+import { PinSavedError } from '@/lib/pinSavedError';
 
 /** The copy of the signed-in customer that is read back when the app starts. */
 async function rememberUser(user: User): Promise<void> {
@@ -51,6 +53,7 @@ interface AuthStore extends AuthState {
   // 4-digit PIN flow
   verifyWithPin: (phone: string, pin: string) => Promise<void>;
   setPin: (pin: string) => Promise<void>;
+  /** Throws PinSavedError when the PIN was saved but the sign-in after it failed. */
   resetPinAndLogin: (phone: string, code: string, newPin: string, verificationToken?: string) => Promise<void>;
   /** Bumps pinVerifiedAt so the checkout re-auth gate stops asking. */
   markPinVerified: () => void;
@@ -137,6 +140,8 @@ export const useAuthStore = create<AuthStore>()(
               user,
               token: tokens.accessToken,
               isAuthenticated: true,
+              // The code was just checked: checkout must not ask for a PIN now.
+              pinVerifiedAt: Date.now(),
             });
           }
         } finally {
@@ -253,7 +258,9 @@ export const useAuthStore = create<AuthStore>()(
         try {
           await authService.resetPinWithCode(phone, code, newPin, verificationToken);
           // Sign in with the new PIN: the code may have run out by now.
-          const response = await authService.verifyPin(phone, newPin);
+          const response = await authService.verifyPin(phone, newPin).catch((error: unknown) => {
+            throw new PinSavedError(asCaughtError(error).message || 'The sign-in did not finish.');
+          });
           if (response.success && response.data) {
             const { tokens } = response.data;
             const user = toAppUser(response.data.user);

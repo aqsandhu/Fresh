@@ -1,16 +1,15 @@
 import React, { useEffect } from 'react';
-import { AppState, LogBox, View, Text, StyleSheet } from 'react-native';
+import { LogBox, View, Text, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AppNavigator } from '@navigation';
-import { useNetworkStatus } from '@hooks';
+import { useNetworkStatus, usePhoneNotifications } from '@hooks';
 import { useAuthStore, useWishlistStore } from '@store';
 import { notificationService } from '@services/notification.service';
 import { whenNavigationReady } from '@navigation/navigationUtils';
 import { openNotification } from '@/lib/openNotification';
-import { getPushState, registerThisPhone, resetPushState } from '@/lib/pushRegistration';
 import { COLORS, SPACING } from '@utils/constants';
 import { ErrorBoundary, MarketingCartTracker } from '@components/common';
 import { VariableWeightNoticeModal } from '@components/common/VariableWeightNoticeModal';
@@ -91,26 +90,7 @@ export default function App() {
     });
   }, [isAuthenticated]);
 
-  // Phone notifications: this phone registers after sign-in and on app start.
-  // If it did not work (no internet, permission given later in the phone
-  // settings) it is tried again whenever the app comes back to the front.
-  useEffect(() => {
-    if (!isAuthenticated) {
-      resetPushState();
-      return;
-    }
-    void registerThisPhone({ ask: true });
-    const appState = AppState.addEventListener('change', (next) => {
-      if (next === 'active' && getPushState() !== 'on') void registerThisPhone({ ask: false });
-    });
-    const stopTokenWatch = notificationService.addPushTokenListener(() => {
-      void registerThisPhone({ ask: false });
-    });
-    return () => {
-      appState.remove();
-      stopTokenWatch();
-    };
-  }, [isAuthenticated]);
+  usePhoneNotifications();
 
   return (
     <GestureHandlerRootView style={styles.container}>

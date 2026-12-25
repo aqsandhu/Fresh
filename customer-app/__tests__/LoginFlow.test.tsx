@@ -37,6 +37,7 @@ jest.mock('@store', () => {
 });
 
 import { LoginScreen } from '@screens/auth/LoginScreen';
+import { PinSavedError } from '@/lib/pinSavedError';
 const auth = require('@store').__auth;
 const { authService } = require('@services/auth.service');
 const { finishAuthRedirect } = require('@utils/authRedirect');
@@ -152,5 +153,20 @@ describe('Login flows', () => {
       fireEvent.press(s.getByText('Save PIN & Continue'));
     });
     await waitFor(() => expect(auth.resetPinAndLogin).toHaveBeenCalledWith('03451234567', '482193', '4826', 'pass-1'));
+  });
+
+  it('the new PIN was saved but the sign-in failed: says so and asks for the new PIN', async () => {
+    mockRoute.params = { initialStep: 'newPin', resetCode: '482193', verificationToken: 'pass-1', phone: '03451234567' };
+    auth.resetPinAndLogin.mockRejectedValueOnce(new PinSavedError('No internet connection.'));
+    const s = render(<LoginScreen />);
+    const [first, second] = await s.findAllByTestId('pin');
+    fireEvent.changeText(first, '4826');
+    fireEvent.changeText(second, '4826');
+    await act(async () => { fireEvent.press(s.getByText('Save PIN & Continue')); });
+    expect(await s.findByText(/^Your PIN was changed\. Enter your new PIN/)).toBeTruthy();
+    expect(s.queryByText('Save PIN & Continue')).toBeNull();
+    fireEvent.changeText(s.getByTestId('pin'), '4826');
+    await waitFor(() => expect(auth.verifyWithPin).toHaveBeenCalledWith('03451234567', '4826'));
+    await waitFor(() => expect(finishAuthRedirect).toHaveBeenCalled());
   });
 });
