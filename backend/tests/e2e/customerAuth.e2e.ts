@@ -235,7 +235,7 @@ suite('customer sign-in on a real database', () => {
     for (const how of ['change', 'forgot'] as const) {
       const c = await signUp();
       await db.query(`UPDATE users SET device_tokens = $2, pin_set_at = NOW() - INTERVAL '1 day' WHERE id = $1`, [c.id, [mine, other]]);
-      await new Promise((r) => setTimeout(r, 1100)); // tokens carry whole seconds
+      await new Promise((r) => setTimeout(r, 5100)); // register allows 5 s between the clocks
       if (how === 'change') {
         expect((await post('/auth/set-pin', { pin: '7391', current_pin: '4826' }, c.token)).status).toBe(200);
       } else {

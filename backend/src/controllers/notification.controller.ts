@@ -56,7 +56,7 @@ export const registerPushToken = asyncHandler(async (req: Request, res: Response
             updated_at = NOW()
       WHERE id = $1 AND status = 'active' AND deleted_at IS NULL
         AND ($3::float8 IS NULL OR pin_set_at IS NULL
-             OR pin_set_at < to_timestamp($3::float8) + INTERVAL '1 second')
+             OR pin_set_at < to_timestamp($3::float8) + INTERVAL '5 seconds')
       RETURNING id`,
     [req.user.id, token, req.user.iat ?? null]
   );

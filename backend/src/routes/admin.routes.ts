@@ -340,7 +340,7 @@ router.get('/restaurants', restaurantsController.getRestaurants);
 router.get('/restaurants/orders', restaurantsController.getRestaurantOrders);
 router.get('/restaurants/orders/checkout/:checkoutId', validate(orderSchemas.checkoutParam, 'params'), adminController.getOfficeCheckoutOrder);
 router.post('/restaurants/orders', adminRateLimiter, validate(adminSchemas.createRestaurantOrder), duplicateSubmitGuardWithoutCheckout, restaurantsController.createAdminRestaurantOrder);
-router.put('/restaurants/orders/:id/status', adminRateLimiter, restaurantsController.updateRestaurantOrderStatus);
+router.put('/restaurants/orders/:id/status', adminRateLimiter, validate(orderSchemas.updateRestaurantStatus), restaurantsController.updateRestaurantOrderStatus);
 router.get('/restaurants/dashboard', restaurantsController.getRestaurantDashboard);
 router.get('/restaurants/settings', restaurantsController.getRestaurantSettings);
 router.put('/restaurants/settings', adminRateLimiter, restaurantsController.updateRestaurantSettings);

@@ -482,6 +482,15 @@ export const orderSchemas = {
     goods_returned: Joi.boolean().strict().allow(null),
   }),
 
+  // Restaurant orders: the same fields, but a rider alone is also a change.
+  updateRestaurantStatus: Joi.object({
+    status: Joi.string().valid(
+      'pending', 'confirmed', 'preparing', 'ready_for_pickup',
+      'out_for_delivery', 'delivered', 'cancelled'
+    ),
+    ...statusChangeFields,
+    goods_returned: Joi.boolean().strict().allow(null),
+  }),
   goodsDue: goodsDueSchema,
   
   assignRider: Joi.object({

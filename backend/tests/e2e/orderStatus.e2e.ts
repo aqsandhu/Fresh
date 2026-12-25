@@ -459,6 +459,9 @@ suite('real database — the order status list', () => {
       expect((await put({ status: 'confirmed' }, shopOnly.token)).status).toBe(403);
       expect((await put({ status: 'ready_for_pickup' }, boss.token)).status).toBe(200);
       expect(await put({ status: 'cancelled' }, boss.token)).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } });
+      // Not a reason from the list (a word every object carries), and not text.
+      expect((await put({ status: 'cancelled', reason_code: 'constructor' }, boss.token)).status).toBe(422);
+      expect((await put({ status: 'cancelled', reason_code: 'other', reason: { a: 1 } as never }, boss.token)).status).toBe(422);
       expect((await put({ status: 'cancelled', reason_code: 'customer_asked' }, boss.token)).status).toBe(202);
       expect(await stock(p)).toBe('50/2');
       const req = await one(`select id from approval_requests where status = 'pending' and requested_by = $1 order by requested_at desc limit 1`, [boss.id]);
