@@ -2,7 +2,9 @@ import { mockApi, resetApiMocks } from './testApiMock';
 
 jest.mock('@/services/api', () => require('./testApiMock').apiModuleMock());
 
-import { orderService } from '@/services/order.service';
+import { orderService } from '@/services/order.service';
+import { isOrderSeen } from '@/lib/seenOrders';
+
 
 // The error-path tests make the service log its error (console.error) on
 // purpose; keep that out of the test output so real warnings stand out.
@@ -64,6 +66,19 @@ describe('orderService', () => {
     await expect(orderService.updateOrderStatus('o1', 'cancelled' as never)).rejects.toThrow(
       'Cannot cancel a delivered order'
     );
+  });
+
+  it('opening or moving an order on stops the new-order alarm for it — a failed call does not', async () => {
+    mockApi.get.mockResolvedValueOnce({ success: true, data: { id: 'seen-1' } });
+    await orderService.getOrderById('seen-1');
+    mockApi.put.mockResolvedValue({ success: true, data: { id: 'x' } });
+    await orderService.updateOrderStatus('seen-2', 'confirmed' as never);
+    await orderService.markPaymentReceived('seen-3');
+    await orderService.bulkUpdateOrderStatus(['seen-4', 'seen-5'], 'confirmed' as never);
+    expect([1, 2, 3, 4, 5].map((n) => isOrderSeen(`seen-${n}`))).toEqual([true, true, true, true, true]);
+    mockApi.get.mockRejectedValueOnce(new Error('network down'));
+    await expect(orderService.getOrderById('unseen')).rejects.toThrow();
+    expect(isOrderSeen('unseen')).toBe(false);
   });
 
   it('assignRider PUTs the rider id to the assign endpoint', async () => {

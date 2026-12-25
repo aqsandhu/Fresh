@@ -28,3 +28,18 @@ it('index.html loads no inline or third-party script (the CSP would block it)', 
   }
   expect(html).not.toMatch(/<script\b[^>]*>[^<\s]/);
 });
+
+it('the new-order alarm sound is served, cached for a day, and not blocked by the CSP', () => {
+  const file = fs.readFileSync(path.join(root, 'public/sounds/new-order.wav'));
+  expect(file.toString('latin1', 0, 4)).toBe('RIFF');
+  expect(file.length).toBeLessThan(150 * 1024);
+  expect(vercel.headers.find((h) => h.source === '/sounds/(.*)')?.headers).toEqual([
+    { key: 'Cache-Control', value: expect.stringContaining('max-age=86400') },
+  ]);
+  // It is fetched and decoded (connect-src). Neither that nor media-src may
+  // appear — alone or through default-src — without 'self'.
+  const directives = all['Content-Security-Policy'].split(';').map((d) => d.trim());
+  for (const d of directives.filter((x) => /^(default|connect|media)-src/.test(x))) {
+    expect(d).toContain("'self'");
+  }
+});

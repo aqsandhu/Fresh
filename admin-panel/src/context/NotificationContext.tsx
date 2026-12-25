@@ -13,7 +13,6 @@ import toast from 'react-hot-toast';
 import { Bell } from 'lucide-react';
 import { useAuthContext } from '@/context/AuthContext';
 import {
-  connectSocket,
   disconnectSocket,
   onNewOrder,
   onOrderCancelled,
@@ -21,9 +20,9 @@ import {
   onSocketEvent,
   offSocketEvent,
   playNotificationSound,
-  reconnectSocket,
 } from '@/services/socket';
-import { getValidAdminAccessToken } from '@/lib/adminTokenRefresh';
+import { startLiveConnection } from '@/lib/liveConnection';
+import { hasPermission } from '@/lib/permissions';
 
 export interface AdminNotification {
   id: string;
@@ -106,7 +105,11 @@ function buildNotification(
 }
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated } = useAuthContext();
+  const { isAuthenticated, user } = useAuthContext();
+  // The server sends order events to every admin of the city; a role without
+  // orders.view gets no order notices. A ref: a role change must not reconnect.
+  const seesOrders = useRef(false);
+  seesOrders.current = hasPermission(user?.permissions, 'orders.view');
   const queryClient = useQueryClient();
   const [notifications, setNotifications] = useState<AdminNotification[]>(() => loadStored());
   const [isSocketConnected, setIsSocketConnected] = useState(false);
@@ -187,15 +190,14 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     }
     wasAuthenticated.current = true;
 
-    let cancelled = false;
-    let connectionInterval: ReturnType<typeof setInterval> | undefined;
-    let cleanupConnectError: (() => void) | undefined;
+    let stopConnection: (() => void) | undefined;
     // Snapshot the Map itself (created once by useRef) so the cleanup below
     // clears exactly the timers this effect run knew about — reading
     // flashTimersRef.current inside the cleanup races the ref's later value.
     const flashTimers = flashTimersRef.current;
 
     const handleNewOrder = (data: Record<string, unknown>) => {
+      if (!seesOrders.current) return;
       const isUrgent = data.isUrgent === true;
       const item = buildNotification(
         'order:new',
@@ -203,8 +205,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         isUrgent ? 'Urgent order placed' : 'New order',
         data.orderNumber ? `New order #${data.orderNumber} received` : 'A new order was received'
       );
+      // No sound here: NewOrderAlarm rings, and goes on until someone looks.
       pushNotification(item);
-      playNotificationSound();
       if (isUrgent) {
         // Prominent, longer urgent alert.
         toast(
@@ -231,6 +233,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     };
 
     const handleStatusUpdated = (data: Record<string, unknown>) => {
+      if (!seesOrders.current) return;
       const item = buildNotification(
         'order:status_updated',
         data,
@@ -245,6 +248,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     };
 
     const handleOrderCancelled = (data: Record<string, unknown>) => {
+      if (!seesOrders.current) return;
       const item = buildNotification(
         'order:cancelled',
         data,
@@ -394,40 +398,19 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       toast(item.message, { icon: <Bell className="w-4 h-4 text-green-600" />, duration: 6000 });
     };
 
-    const setup = async () => {
-      const token = await getValidAdminAccessToken();
-      if (cancelled || !token) return;
+    let wasConnected = false;
+    const handleConnection = (connected: boolean) => {
+      setIsSocketConnected(connected);
+      // Back after an outage: whatever happened meanwhile sent no event here.
+      if (connected && wasConnected) {
+        queryClient.invalidateQueries({ queryKey: ['orders'] });
+        queryClient.invalidateQueries({ queryKey: ['restaurant-orders'] });
+        queryClient.invalidateQueries({ queryKey: ['badge-counts'] });
+      }
+      wasConnected = wasConnected || connected;
+    };
 
-      const socket = connectSocket(token);
-
-      let recovering = false;
-      const handleConnectError = async (err: Error) => {
-        const msg = err.message.toLowerCase();
-        // Recover from any auth-related handshake failure: an expired JWT, or a
-        // missing/stale handshake token ("authentication required" — the latter
-        // was previously ignored, so the socket kept retrying with a dead token
-        // and never reconnected).
-        const isAuthError =
-          msg.includes('jwt') ||
-          msg.includes('expired') ||
-          msg.includes('auth') ||
-          msg.includes('token');
-        if (!isAuthError || recovering) return;
-        recovering = true;
-        try {
-          // getValidAdminAccessToken refreshes the session as needed and
-          // returns a token usable in BOTH auth modes (cookie mode mints a
-          // handshake token — the refresh result itself is not a JWT there).
-          const fresh = await getValidAdminAccessToken();
-          if (fresh) reconnectSocket(fresh);
-        } finally {
-          recovering = false;
-        }
-      };
-
-      socket.on('connect_error', handleConnectError);
-      cleanupConnectError = () => socket.off('connect_error', handleConnectError);
-
+    const setup = () => {
       onNewOrder(handleNewOrder);
       onOrderStatusUpdated(handleStatusUpdated);
       onOrderCancelled(handleOrderCancelled);
@@ -442,17 +425,13 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       onSocketEvent('reconciliation:alert', handleReconciliationAlert);
       onSocketEvent('job:failed', handleJobFailed);
 
-      connectionInterval = setInterval(() => {
-        setIsSocketConnected(socket.connected);
-      }, 3000);
+      // Last: the listeners above must not depend on the first token call.
+      stopConnection = startLiveConnection(handleConnection);
     };
 
     setup();
 
     return () => {
-      cancelled = true;
-      cleanupConnectError?.();
-      if (connectionInterval) clearInterval(connectionInterval);
       offSocketEvent('order:new', handleNewOrder);
       offSocketEvent('order:status_updated', handleStatusUpdated);
       offSocketEvent('order:cancelled', handleOrderCancelled);
@@ -468,7 +447,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       offSocketEvent('job:failed', handleJobFailed);
       flashTimers.forEach((t) => clearTimeout(t));
       flashTimers.clear();
-      disconnectSocket();
+      stopConnection?.();
     };
   }, [isAuthenticated, pushNotification, flashOrder, queryClient]);
 

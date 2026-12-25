@@ -9,6 +9,7 @@ import { orderService } from '@/services/order.service';
 import { riderService } from '@/services/rider.service';
 import { addressService } from '@/services/address.service';
 import { printOrderSlips } from '@/lib/orderSlip';
+import { requestOpenOrder } from '@/lib/openOrderRequest';
 
 jest.mock('@/components/layout', () => ({
   Layout: ({ title, children, onSearch }: { title: string; children: React.ReactNode; onSearch?: (q: string) => void }) => (
@@ -110,6 +111,15 @@ describe('Orders list', () => {
     expect(await screen.findByRole('button', { name: /Customer\s*3/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /2 new orders/ }));
     expect(mockNotify.clearNewOrderAlerts).toHaveBeenCalled();
+  });
+
+  it('"Open order" on the new-order bar opens the details — coming from another page or already here', async () => {
+    requestOpenOrder('o1');
+    render(<Orders />);
+    expect(await screen.findByRole('dialog')).toHaveTextContent('ORD-1001');
+    expect(orders.getOrderById).toHaveBeenCalledTimes(1);
+    act(() => requestOpenOrder('o1'));
+    await waitFor(() => expect(orders.getOrderById).toHaveBeenCalledTimes(2));
   });
 
   it('a rider event from the socket reloads the list', async () => {

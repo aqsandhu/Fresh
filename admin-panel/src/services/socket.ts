@@ -1,5 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { SOCKET_URL } from '@/config/env';
+import { playNotice } from '@/lib/alarmSound';
 
 let socket: Socket | null = null;
 
@@ -30,9 +31,9 @@ export const connectSocket = (token: string): Socket => {
   socket = io(SOCKET_URL, {
     auth: { token },
     transports: ['websocket'],
-    reconnection: true,
-    reconnectionAttempts: 5,
-    reconnectionDelay: 1000,
+    // lib/liveConnection.ts reconnects: without end and with a fresh token.
+    reconnection: false,
+    timeout: 15000,
   });
 
   socket.on('connect', () => {
@@ -125,25 +126,9 @@ export const offSocketEvent = <T = unknown>(event: string, callback?: (data: T) 
 };
 
 /**
- * Play notification sound for new orders
+ * Short chime for a notice. A new order has its own alarm, which repeats
+ * until someone looks at it (components/notifications/NewOrderAlarm.tsx).
  */
 export const playNotificationSound = () => {
-  try {
-    const audio = new Audio('/notification.mp3');
-    audio.play().catch(() => {
-      // Audio play failed (browser policy), fallback to beep
-      const ctx = new AudioContext();
-      const oscillator = ctx.createOscillator();
-      const gainNode = ctx.createGain();
-      oscillator.connect(gainNode);
-      gainNode.connect(ctx.destination);
-      oscillator.frequency.value = 800;
-      oscillator.type = 'sine';
-      gainNode.gain.value = 0.3;
-      oscillator.start();
-      oscillator.stop(ctx.currentTime + 0.2);
-    });
-  } catch {
-    // Silent fail
-  }
+  void playNotice();
 };
