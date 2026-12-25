@@ -438,6 +438,30 @@ suite('real database — write flows', () => {
       expect((await api('POST', '/reviews', stranger, { target_type: 'service', order_id: orderId, rating: 1 })).status).toBe(403);
     });
 
+    it('naming a rider in a status change needs the assigning permission too, however the address is typed', async () => {
+      const staff = async (permissions: string[]) => {
+        const role = (await api('POST', '/admin/roles', owner, { name: `E2E Status ${Math.random()}`, city_id: cityId, permissions })).data?.id;
+        const staffPhone = phone();
+        expect((await api('POST', '/admin/roles/users', owner, { phone: staffPhone, password: 'Staff12345', full_name: 'E2E Status', role_id: role })).status).toBeLessThan(300);
+        let s = await api('POST', '/admin/login', null, { phone: staffPhone, password: 'Staff12345' });
+        if (s.data?.requires_otp) s = await api('POST', '/admin/login', null, { phone: staffPhone, password: 'Staff12345', otp: OTP });
+        return s.data.tokens.accessToken as string;
+      };
+      const packer = await staff(['orders.view', 'orders.update']);
+      const dispatcher = await staff(['orders.view', 'orders.update', 'orders.assign_rider']);
+      const orderId = await placeOrder(1);
+      for (const status of ['confirmed', 'preparing', 'ready_for_pickup']) {
+        expect((await api('PUT', `/admin/orders/${orderId}/status`, packer, { status }, H)).status).toBe(200);
+      }
+      const out = { status: 'out_for_delivery', rider_id: rider.id };
+      expect((await api('PUT', `/admin/orders/${orderId}/status`, packer, out, H)).status).toBe(403);
+      expect((await api('PUT', `/admin/ORDERS/${orderId}/Status/`, packer, out, H)).status).toBe(403);
+      expect((await api('PUT', '/admin/orders/bulk-status', packer, { order_ids: [orderId], ...out }, H)).status).toBe(403);
+      expect(await one(`select rider_id from orders where id = $1`, [orderId])).toBeNull();
+      expect((await api('PUT', '/admin/orders/bulk-status', dispatcher, { order_ids: [orderId], ...out }, H)).status).toBe(200);
+      expect(await one(`select rider_id from orders where id = $1`, [orderId])).toBe(rider.id);
+    });
+
     it('an order not yet delivered cannot be reviewed; returned to the store it goes back to ready', async () => {
       const orderId = await placeOrder(1);
       expect((await api('POST', '/reviews', customer, { target_type: 'service', order_id: orderId, rating: 5 })).status).toBe(400);

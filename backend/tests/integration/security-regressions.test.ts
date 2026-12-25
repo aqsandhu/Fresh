@@ -144,9 +144,10 @@ describe('security and API regression checks', () => {
       .send({ token: 'push-token' });
 
     mockQuery
-      // admin profile: verifyAdminActive + city probe + profile update
+      // admin profile: verifyAdminActive + city probe + old values for the audit log + profile update
       .mockResolvedValueOnce(ok([{ id: 'admin-1', role: 'super_admin', status: 'active' }]))
       .mockResolvedValueOnce(ok([]))
+      .mockResolvedValueOnce(ok([{ full_name: 'Before' }]))
       .mockResolvedValueOnce(ok([{
         id: 'admin-1',
         phone: '+923001234567',

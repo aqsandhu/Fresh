@@ -5,7 +5,7 @@ import {
 } from '../config/storage';
 import logger from './logger';
 
-const BANNER_KEYS = [
+export const BANNER_KEYS = [
   'banner_left_text',
   'banner_middle_text',
   'banner_right_text_en',

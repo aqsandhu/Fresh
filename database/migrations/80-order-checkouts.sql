@@ -24,3 +24,7 @@ CREATE TABLE IF NOT EXISTS order_checkouts (
 );
 CREATE INDEX IF NOT EXISTS idx_order_checkouts_order ON order_checkouts (order_id);
 CREATE INDEX IF NOT EXISTS idx_order_checkouts_atta ON order_checkouts (atta_request_id);
+
+-- RLS like every other table (migration 76 also installs a trigger for this,
+-- but Supabase may refuse event triggers).
+ALTER TABLE order_checkouts ENABLE ROW LEVEL SECURITY;

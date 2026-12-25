@@ -75,6 +75,22 @@ describe('Audit Logger Middleware', () => {
     expect(JSON.parse(insert[1][6])).toEqual({ price: 1 }); // new value
   });
 
+  // Express runs the same route for "/PRODUCTS/<id>": it was logged as resource
+  // "PRODUCTS" without the old price, and the 24-hour price guard saw nothing.
+  it.each(['/PRODUCTS/ID', '/Products/ID/', '//products/ID'])('an address typed as %s is the same record', async (typed) => {
+    const id = '0ddd2483-44c8-4514-a0a7-fd1453d219b6';
+    (query as jest.Mock).mockResolvedValue({ rows: [{ id, price: '1000.00' }] });
+    mockReq = { ...mockReq, path: typed.replace('ID', id.toUpperCase()), route: undefined, params: {}, body: { price: 1 } };
+
+    await auditLogger()(mockReq as Request, mockRes as Response, nextFunction);
+    await new Promise((r) => setImmediate(r));
+
+    const insert = (query as jest.Mock).mock.calls.find((c) => String(c[0]).includes('INSERT INTO audit_logs'))!;
+    expect(insert[1].slice(0, 1)).toEqual([`PUT /products/${id}`]);
+    expect(insert[1].slice(3, 5)).toEqual(['products', id]);
+    expect(JSON.parse(insert[1][5])).toMatchObject({ price: '1000.00' });
+  });
+
   it('names finance resources that have no id in the path', async () => {
     (query as jest.Mock).mockResolvedValue({ rows: [] });
     mockReq = { ...mockReq, method: 'POST', path: '/expenses', route: undefined, params: {}, body: { amount: 500 } };

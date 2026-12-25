@@ -15,6 +15,7 @@ import { normalizePhoneNumber } from '../../utils/validators';
 import { ensureOcpTables } from '../../config/ocpSchema';
 import { cityRowInScope, resolveCityScope } from '../../utils/cityScope';
 import logger from '../../utils/logger';
+import { ownPasswordConfirmed } from '../../utils/ownPassword';
 import { markCredentialsChanged } from '../../utils/portalCredentials';
 import { isWeakPin, WEAK_PIN_MESSAGE } from '../../utils/pinStrength';
 
@@ -328,11 +329,7 @@ export const resolveShortage = asyncHandler(async (req: Request, res: Response) 
   if (!password) return errorResponse(res, 'Enter your password to resolve this shortage.', 400);
   if (!note) return errorResponse(res, 'Resolution note is required.', 400);
 
-  const u = await query('SELECT password_hash FROM users WHERE id = $1', [req.user?.id]);
-  const hash = u.rows[0]?.password_hash;
-  if (!hash || !(await bcrypt.compare(password, hash))) {
-    return errorResponse(res, 'Incorrect password.', 400);
-  }
+  if (!(await ownPasswordConfirmed(req, res, password))) return;
 
   const scope = await resolveCityScope(req);
   let out;
@@ -428,11 +425,7 @@ export const receiveSettlement = asyncHandler(async (req: Request, res: Response
   const scope = await resolveCityScope(req);
 
   // Re-verify the admin's own password.
-  const u = await query('SELECT password_hash FROM users WHERE id = $1', [req.user?.id]);
-  const hash = u.rows[0]?.password_hash;
-  if (!hash || !(await bcrypt.compare(password, hash))) {
-    return errorResponse(res, 'Incorrect password.', 400);
-  }
+  if (!(await ownPasswordConfirmed(req, res, password))) return;
 
   let out;
   try {

@@ -15,7 +15,6 @@
 // ============================================================================
 
 import { Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
 import type { PoolClient } from 'pg';
 import { query, withTransaction, type DbRow } from '../../config/database';
 import { asyncHandler } from '../../middleware';
@@ -30,6 +29,7 @@ import {
 } from '../../utils/riderCash';
 import { sendExpoPushToUsers } from '../../utils/expoPush';
 import { emitRiderEventToAdmins, emitToUser } from '../../config/socket';
+import { ownPasswordConfirmed } from '../../utils/ownPassword';
 import { riderInScope } from './riders.controller';
 
 const NOT_READY = 'Rider cash settlement module is being set up. Please try again shortly.';
@@ -49,12 +49,6 @@ const answerRefusal = (res: Response, caught: unknown) => {
 };
 
 const text = (v: unknown, max = 300): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-
-async function passwordIsRight(req: Request, password: string): Promise<boolean> {
-  const u = await query('SELECT password_hash FROM users WHERE id = $1', [req.user?.id]);
-  const hash = u.rows[0]?.password_hash;
-  return Boolean(hash && (await bcrypt.compare(password, hash)));
-}
 
 interface HandInRow { id: string; status: string; declared_amount: string; decided_by_name: string | null }
 
@@ -200,7 +194,7 @@ export const receiveRiderCashSettlement = asyncHandler(async (req: Request, res:
   // which balance this admin was looking at.
   if (hasAmount && !hasExpected) return errorResponse(res, 'Open the rider again: the balance is needed with the amount.', 400);
   if (requestId && !REF_RE.test(requestId)) return errorResponse(res, 'Invalid request id', 400);
-  if (!(await passwordIsRight(req, password))) return errorResponse(res, 'Incorrect password.', 400);
+  if (!(await ownPasswordConfirmed(req, res, password))) return;
 
   const flags = await cashSqlFlags();
   if (!flags.partial && handInId) return errorResponse(res, NOT_MIGRATED, 503);
@@ -325,7 +319,7 @@ export const rejectCashHandIn = asyncHandler(async (req: Request, res: Response)
   if (!(await riderInScope(req, id))) return notFoundResponse(res, 'Rider not found');
   if (!UUID_RE.test(handInId)) return notFoundResponse(res, 'Cash hand-in not found');
   if (reason.length < 3) return errorResponse(res, 'Write the reason — the rider will see it.', 400);
-  if (!(await passwordIsRight(req, password))) return errorResponse(res, 'Incorrect password.', 400);
+  if (!(await ownPasswordConfirmed(req, res, password))) return;
 
   let out;
   try {

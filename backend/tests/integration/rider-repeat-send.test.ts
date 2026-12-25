@@ -36,6 +36,7 @@ beforeEach(() => {
     if (sql.startsWith('SELECT * FROM rider_tasks')) return rows([task]);
     if (sql.startsWith('SELECT delivered_by')) return rows([{ delivered_by: deliveredBy }]);
     if (sql.includes('COALESCE(o.order_number, ar.request_number)')) return rows([{ rider_name: 'Bilal', task_id: TASK, order_id: 'order-1', reference: 'FB-1' }]);
+    if (sql.includes('COUNT(*)::int AS n FROM audit_logs')) return rows([{ n: 0 }]);
     if (sql.includes("resource = 'rider_sync_issue' AND")) return rows(alreadyReported ? [{ x: 1 }] : []);
     return rows([]);
   };
