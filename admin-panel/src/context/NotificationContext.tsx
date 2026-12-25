@@ -38,6 +38,7 @@ export interface AdminNotification {
     | 'rider:task_failed'
     | 'rider:sync_issue'
     | 'rider:arrived'
+    | 'rider:location_lost'
     | 'reconciliation:alert'
     | 'job:failed';
   title: string;
@@ -386,6 +387,21 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['atta-requests'] });
     };
 
+    // A rider switched location off (or narrowed the permission) while he still
+    // has orders: his app took him off duty and nobody can follow them now.
+    const handleRiderLocationLost = (data: Record<string, unknown>) => {
+      const item = buildNotification(
+        'rider:location_lost',
+        { ...data, link: '/admin/riders' },
+        'Rider cannot be followed',
+        'A rider with orders in hand turned location off'
+      );
+      pushNotification(item);
+      playNotificationSound();
+      toast.error(item.message, { duration: 12000 });
+      queryClient.invalidateQueries({ queryKey: ['riders'] });
+    };
+
     // Restaurant orders have no customer app account — the office calls them.
     const handleRiderArrived = (data: Record<string, unknown>) => {
       const item = buildNotification(
@@ -422,6 +438,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       onSocketEvent('rider:task_failed', handleRiderTaskFailed);
       onSocketEvent('rider:sync_issue', handleRiderSyncIssue);
       onSocketEvent('rider:arrived', handleRiderArrived);
+      onSocketEvent('rider:location_lost', handleRiderLocationLost);
       onSocketEvent('reconciliation:alert', handleReconciliationAlert);
       onSocketEvent('job:failed', handleJobFailed);
 
@@ -443,6 +460,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       offSocketEvent('rider:task_failed', handleRiderTaskFailed);
       offSocketEvent('rider:sync_issue', handleRiderSyncIssue);
       offSocketEvent('rider:arrived', handleRiderArrived);
+      offSocketEvent('rider:location_lost', handleRiderLocationLost);
       offSocketEvent('reconciliation:alert', handleReconciliationAlert);
       offSocketEvent('job:failed', handleJobFailed);
       flashTimers.forEach((t) => clearTimeout(t));
