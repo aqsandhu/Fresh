@@ -39,6 +39,7 @@ import { CheckoutAddressActions } from '@components/checkout/CheckoutAddressActi
 import { CheckoutAuthPanel } from '@components/checkout/CheckoutAuthPanel';
 import { addressService } from '@services/address.service';
 import { orderService } from '@services/order.service';
+import { navigateRoot, openOrder, openShop } from '@/navigation/navigationUtils';
 import { cartService, type MyCoupon } from '@services/cart.service';
 import { GuidanceTips } from '@components/common/GuidanceTips';
 import { CHECKOUT_TIPS } from '@/content/guidanceTips';
@@ -297,10 +298,10 @@ export const CheckoutScreen: React.FC = () => {
   }, [cartSynced, selectedSlotId, refetchDeliveryCharge]);
 
   useEffect(() => {
-    if (hasHydrated && items.length === 0 && !orderPlaced) {
+    if (hasHydrated && items.length === 0 && !orderPlaced && !placedOrder) {
       rootNav.goBack();
     }
-  }, [hasHydrated, items.length, orderPlaced, rootNav]);
+  }, [hasHydrated, items.length, orderPlaced, placedOrder, rootNav]);
 
   const handleDayChange = (day: DayTab) => {
     setActiveDay(day);
@@ -916,29 +917,22 @@ export const CheckoutScreen: React.FC = () => {
             )}
             <View style={styles.successActions}>
               <Button
-                title="Continue Shopping"
-                variant="outline"
-                icon={<MaterialIcons name="shopping-bag" size={16} color={COLORS.primary600} />}
+                title="View Order"
+                icon={<MaterialIcons name="receipt-long" size={18} color={COLORS.white} />}
                 onPress={() => {
                   setOrderPlaced(false);
-                  rootNav.navigate('Main', { screen: 'Shop', params: { screen: 'ProductsMain' } });
+                  if (placedOrder?.id) openOrder(placedOrder.id);
+                  else navigateRoot('Main', { screen: 'Orders', params: { screen: 'OrdersList' } });
                 }}
-                style={{ flex: 1 }}
               />
               <Button
-                title="View Order"
-                icon={<MaterialIcons name="arrow-forward" size={16} color={COLORS.white} />}
+                title="Continue Shopping"
+                variant="outline"
+                icon={<MaterialIcons name="shopping-bag" size={18} color={COLORS.primary600} />}
                 onPress={() => {
                   setOrderPlaced(false);
-                  rootNav.navigate('Main', {
-                    screen: 'Orders',
-                    params: {
-                      screen: 'TrackOrder',
-                      params: { orderId: placedOrder?.id || '' },
-                    },
-                  });
+                  openShop();
                 }}
-                style={{ flex: 1 }}
               />
             </View>
           </View>

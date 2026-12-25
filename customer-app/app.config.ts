@@ -40,9 +40,18 @@ function resolveGoogleMapsApiKey(platform: 'android' | 'ios'): string {
 export default ({ config }: ConfigContext): ExpoConfig => {
   const androidGoogleMapsKey = resolveGoogleMapsApiKey('android');
   const iosGoogleMapsKey = resolveGoogleMapsApiKey('ios');
-  // Firebase config for push notifications — referenced only when the file
-  // exists so builds keep working before Firebase is set up.
-  const hasGoogleServices = fs.existsSync(path.join(__dirname, 'google-services.json'));
+  // Firebase file for phone notifications: from the EAS file variable
+  // GOOGLE_SERVICES_JSON, or google-services.json next to this file. Without it
+  // the app still builds, but no Android phone can get a notification.
+  const googleServicesFile = [
+    process.env.GOOGLE_SERVICES_JSON,
+    path.join(__dirname, 'google-services.json'),
+  ].find((file) => file && fs.existsSync(file));
+  if (!googleServicesFile && process.env.EAS_BUILD_PLATFORM === 'android') {
+    console.warn(
+      '\n*** google-services.json is missing: this Android build will get NO phone notifications. See docs/PUSH_NOTIFICATIONS.md ***\n'
+    );
+  }
 
   return {
     ...config,
@@ -59,7 +68,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     plugins: [...(config.plugins ?? [])],
     android: {
       ...config.android,
-      ...(hasGoogleServices ? { googleServicesFile: './google-services.json' } : {}),
+      ...(googleServicesFile ? { googleServicesFile } : {}),
       config: {
         ...(config.android?.config ?? {}),
         googleMaps: {

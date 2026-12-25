@@ -1,6 +1,6 @@
 import type { MaterialIconName } from '../../types/icons';
 import { asCaughtError } from '@/lib/caughtError';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,8 @@ import {
   Alert,
   Modal,
   TextInput,
+  AppState,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -22,6 +24,7 @@ import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
 import { useAuthStore } from '@store';
 import { authService } from '@services/auth.service';
 import { clearLastPhone } from '@/lib/phoneStorage';
+import { getPushState, registerThisPhone, type PushState } from '@/lib/pushRegistration';
 
 interface SettingItem {
   icon: string;
@@ -31,6 +34,18 @@ interface SettingItem {
   value?: boolean;
   onPress?: () => void;
   onToggle?: (value: boolean) => void;
+}
+
+/** A row that shows only when messages cannot reach this phone, with what to do. */
+function phoneNotificationRow(state: PushState, onPress: () => void): SettingItem[] {
+  const subtitle = {
+    blocked: 'This phone is blocking our notifications. Tap to turn them on in the phone settings.',
+    offline: 'This phone could not be connected yet. Tap to try again.',
+    'not-set-up': 'Phone notifications are not ready in this version of the app. Please update the app.',
+  }[state as string];
+  return subtitle
+    ? [{ icon: 'notifications-off', title: 'Phone notifications are off', subtitle, type: 'link', onPress }]
+    : [];
 }
 
 export const SettingsScreen: React.FC = () => {
@@ -66,6 +81,24 @@ export const SettingsScreen: React.FC = () => {
       active = false;
     };
   }, [isAuthenticated]);
+
+  // The switch below is the account's; the PHONE can still refuse. Say so.
+  const [pushState, setPushState] = useState<PushState>(getPushState());
+  const checkPhone = useCallback(async (ask: boolean) => {
+    if (!isAuthenticated) return;
+    const state = await registerThisPhone({ ask });
+    setPushState(state);
+    // The phone's own question no longer appears after two refusals.
+    if (ask && state === 'blocked') void Linking.openSettings();
+  }, [isAuthenticated]);
+  useEffect(() => {
+    void checkPhone(false);
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void checkPhone(false);
+    });
+    return () => sub.remove();
+  }, [checkPhone]);
+  const turnOnPhoneNotifications = () => void checkPhone(true);
 
   const toggleNotifications = async (next: boolean) => {
     if (!isAuthenticated) {
@@ -180,6 +213,7 @@ export const SettingsScreen: React.FC = () => {
       value: notifications,
       onToggle: toggleNotifications,
     },
+    ...(isAuthenticated && notifications ? phoneNotificationRow(pushState, turnOnPhoneNotifications) : []),
     {
       icon: 'verified-user',
       title: 'PIN Security',

@@ -18,6 +18,7 @@ jest.mock('@utils/otpBypass', () => ({
   otpBypassHint: () => '',
 }));
 jest.mock('@/lib/phoneAutoFill', () => ({ startSmsOtpListener: () => () => undefined }));
+jest.mock('@services/auth.service', () => ({ __esModule: true, authService: { checkOtpCode: jest.fn() } }));
 jest.mock('@/lib/phoneStorage', () => ({ setLastPhone: jest.fn(async () => undefined) }));
 jest.mock('@utils/authRedirect', () => ({ finishAuthRedirect: jest.fn() }));
 jest.mock('@store', () => {
@@ -29,6 +30,7 @@ jest.mock('@store', () => {
 
 import { OTPScreen } from '@screens/auth/OTPScreen';
 const auth = require('@store').__auth;
+const { authService } = require('@services/auth.service');
 const { finishAuthRedirect } = require('@utils/authRedirect');
 
 const renderOtp = (params: Record<string, unknown>) =>
@@ -43,7 +45,8 @@ async function typeCode(s: ReturnType<typeof render>, code: string) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  auth.verifyOTP.mockResolvedValue(undefined);
+  auth.verifyOTP.mockResolvedValue({ hasPin: true });
+  authService.checkOtpCode.mockResolvedValue('pass-1');
 });
 
 describe('OTPScreen', () => {
@@ -58,7 +61,8 @@ describe('OTPScreen', () => {
   it('a new number goes on to sign-up with the code', async () => {
     const s = renderOtp({ userExists: false });
     await typeCode(s, '482193');
-    await waitFor(() => expect(mockNav.replace).toHaveBeenCalledWith('Register', expect.objectContaining({ phone: '03451234567', code: '482193' })));
+    await waitFor(() => expect(mockNav.replace).toHaveBeenCalledWith('Register', expect.objectContaining({ phone: '03451234567', code: '482193', verificationToken: 'pass-1' })));
+    expect(authService.checkOtpCode).toHaveBeenCalledWith('03451234567', '482193', 'register');
     expect(auth.verifyOTP).not.toHaveBeenCalled();
   });
 
@@ -68,6 +72,25 @@ describe('OTPScreen', () => {
     await waitFor(() =>
       expect(mockNav.replace).toHaveBeenCalledWith('Login', expect.objectContaining({ initialStep: 'newPin', resetCode: '482193' }))
     );
+  });
+
+  it.each([[{ userExists: false }], [{ userExists: true, purpose: 'resetPin' }]])(
+    'a wrong code is refused HERE and nothing moves on (%j)',
+    async (params) => {
+      authService.checkOtpCode.mockRejectedValue(new Error('Invalid OTP. Please try again.'));
+      const s = renderOtp(params);
+      await typeCode(s, '000000');
+      expect(await s.findByText('Invalid OTP. Please try again.')).toBeTruthy();
+      expect(mockNav.replace).not.toHaveBeenCalled();
+    }
+  );
+
+  it('an account without a PIN is asked to choose one, so the next sign-in needs no code', async () => {
+    auth.verifyOTP.mockResolvedValue({ hasPin: false });
+    const s = renderOtp({ userExists: true });
+    await typeCode(s, '482193');
+    await waitFor(() => expect(mockNav.replace).toHaveBeenCalledWith('SetPin', expect.objectContaining({ phone: '03451234567' })));
+    expect(finishAuthRedirect).not.toHaveBeenCalled();
   });
 
   it('an existing customer with the right code is signed in', async () => {

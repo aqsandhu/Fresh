@@ -13,6 +13,7 @@ import {
 import { MaterialIcons } from '@expo/vector-icons';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
+import { shrinkDoorPhoto, shrinkStep } from '@/lib/doorPhotoFile';
 
 type Props = {
   visible: boolean;
@@ -44,7 +45,7 @@ async function cropCenterSquare(
 
   const result = await ImageManipulator.manipulateAsync(
     uri,
-    [{ crop: { originX, originY, width: size, height: size } }],
+    [{ crop: { originX, originY, width: size, height: size } }, ...shrinkStep(size, size)],
     { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG }
   );
   return result.uri;
@@ -69,13 +70,11 @@ export const DoorPhotoCropModal: React.FC<Props> = ({
       try {
         const out = doCrop
           ? await cropCenterSquare(imageUri, imageWidth, imageHeight)
-          : (
-              await ImageManipulator.manipulateAsync(imageUri, [], {
-                compress: 0.85,
-                format: ImageManipulator.SaveFormat.JPEG,
-              })
-            ).uri;
+          : await shrinkDoorPhoto({ uri: imageUri, width: imageWidth, height: imageHeight });
         onConfirm(out);
+      } catch {
+        // A picture this phone cannot convert is still sent as it is.
+        onConfirm(imageUri);
       } finally {
         setBusy(false);
       }
@@ -86,7 +85,7 @@ export const DoorPhotoCropModal: React.FC<Props> = ({
   if (!imageUri) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen">
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onCancel}>
       <SafeAreaView style={styles.safe}>
         <View style={styles.header}>
           <TouchableOpacity

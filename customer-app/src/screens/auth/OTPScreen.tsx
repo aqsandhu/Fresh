@@ -1,5 +1,5 @@
 import { asCaughtError } from '@/lib/caughtError';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,7 +7,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  TextInput,
   TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,9 +15,12 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthStackParamList, RootStackParamList } from '@app-types';
-import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
+import { COLORS, SPACING } from '@utils/constants';
 import { Button, LoadingOverlay } from '@components';
 import AuthShell from '@components/auth/AuthShell';
+import OtpInput from '@components/auth/OtpInput';
+import { FormError } from '@components/auth/FormError';
+import { authService } from '@services/auth.service';
 import { useAuthStore } from '@store';
 import { formatPhoneNumber } from '@utils/helpers';
 import { isOtpBypassEnabled, otpBypassHint } from '@utils/otpBypass';
@@ -34,12 +36,12 @@ const channelLabel = (channel?: 'whatsapp' | 'sms') =>
 export const OTPScreen: React.FC<OTPScreenProps> = ({ route, navigation }) => {
   const { phone, purpose, redirect, userName } = route.params;
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const [otp, setOtp] = useState(['', '', '', '', '', '']);
+  const [otp, setOtp] = useState('');
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
   const [timer, setTimer] = useState(60);
   const [channel, setChannel] = useState<'whatsapp' | 'sms' | undefined>(route.params.channel);
   const { verifyOTP, isLoading } = useAuthStore();
-  const inputRefs = useRef<(TextInput | null)[]>([]);
 
   const finishLogin = useCallback(() => {
     finishAuthRedirect(rootNavigation, redirect);
@@ -60,7 +62,7 @@ export const OTPScreen: React.FC<OTPScreenProps> = ({ route, navigation }) => {
   useEffect(() => {
     if (isOtpBypassEnabled()) return;
     const stop = startSmsOtpListener((code) => {
-      setOtp(code.split(''));
+      setOtp(code);
       setError('');
       handleVerify(code);
     });
@@ -68,87 +70,54 @@ export const OTPScreen: React.FC<OTPScreenProps> = ({ route, navigation }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Fill all boxes from one string — keyboard autofill/paste inserts the
-   *  whole code into the focused box. */
-  const applyFullCode = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 6);
-    if (!digits) return;
-    const next = Array.from({ length: 6 }, (_, i) => digits[i] ?? '');
-    setOtp(next);
-    setError('');
-    inputRefs.current[Math.min(digits.length, 5)]?.focus();
-    if (digits.length === 6) handleVerify(digits);
-  };
-
-  const handleOtpChange = (index: number, value: string) => {
-    if (value.length > 1) {
-      applyFullCode(value);
-      return;
-    }
-
-    const newOtp = [...otp];
-    newOtp[index] = value;
-    setOtp(newOtp);
-    setError('');
-
-    if (value && index < 5) {
-      inputRefs.current[index + 1]?.focus();
-    }
-
-    if (index === 5 && value) {
-      const fullOtp = [...newOtp.slice(0, 5), value].join('');
-      if (fullOtp.length === 6) {
-        handleVerify(fullOtp);
-      }
-    }
-  };
-
-  const handleKeyPress = (index: number, key: string) => {
-    if (key === 'Backspace' && !otp[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-  };
-
   const handleVerify = async (fullOtp?: string) => {
-    const code = fullOtp || otp.join('');
+    const code = fullOtp || otp;
 
     if (code.length !== 6) {
       setError('Please enter the complete 6-digit code');
       return;
     }
 
-    if (route.params.userExists === false) {
-      navigation.replace('Register', { phone, code, redirect });
-      return;
-    }
-
-    if (purpose === 'resetPin') {
-      navigation.replace('Login', {
-        phone,
-        initialStep: 'newPin',
-        resetCode: code,
-        redirect,
-      });
-      return;
-    }
-
+    setError('');
     try {
-      await verifyOTP(phone, code);
+      const isSignUp = route.params.userExists === false;
+      if (isSignUp || purpose === 'resetPin') {
+        // The code is checked HERE: a wrong one used to be reported only on
+        // the next page, after the name or the new PIN had been typed.
+        setChecking(true);
+        const verificationToken = await authService.checkOtpCode(phone, code, isSignUp ? 'register' : 'reset_pin');
+        if (isSignUp) {
+          navigation.replace('Register', { phone, code, verificationToken, redirect });
+        } else {
+          navigation.replace('Login', {
+            phone,
+            initialStep: 'newPin',
+            resetCode: code,
+            verificationToken,
+            redirect,
+          });
+        }
+        return;
+      }
+
+      const { hasPin } = (await verifyOTP(phone, code)) ?? {};
       await setLastPhone(phone);
-      finishLogin();
+      // Without a PIN every sign-in would need a code again: choose one now.
+      if (hasPin === false) navigation.replace('SetPin', { phone, redirect });
+      else finishLogin();
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
       setError(err.message || 'Invalid OTP. Please try again.');
-      setOtp(['', '', '', '', '', '']);
-      inputRefs.current[0]?.focus();
+      setOtp('');
+    } finally {
+      setChecking(false);
     }
   };
 
   const handleResend = (channelOverride?: 'whatsapp' | 'sms') => {
     setTimer(60);
-    setOtp(['', '', '', '', '', '']);
+    setOtp('');
     setError('');
-    inputRefs.current[0]?.focus();
     const { sendOtp } = useAuthStore.getState();
     sendOtp(phone, channelOverride)
       .then((result) => {
@@ -164,7 +133,7 @@ export const OTPScreen: React.FC<OTPScreenProps> = ({ route, navigation }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <LoadingOverlay visible={isLoading} message="Verifying..." />
+      <LoadingOverlay visible={isLoading || checking} message="Verifying..." />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.keyboardView}
@@ -196,38 +165,24 @@ export const OTPScreen: React.FC<OTPScreenProps> = ({ route, navigation }) => {
               <Text style={styles.greeting}>Hi, {userName}!</Text>
             ) : null}
 
-            <View style={styles.otpContainer}>
-              {otp.map((digit, index) => (
-                <TextInput
-                  key={index}
-                  ref={(ref) => {
-                    inputRefs.current[index] = ref;
-                  }}
-                  style={[
-                    styles.otpInput,
-                    digit && styles.otpInputFilled,
-                    error && styles.otpInputError,
-                  ]}
-                  value={digit}
-                  onChangeText={(value) => handleOtpChange(index, value)}
-                  onKeyPress={({ nativeEvent }) => handleKeyPress(index, nativeEvent.key)}
-                  keyboardType="number-pad"
-                  // >1 so keyboard autofill can insert the whole code — the
-                  // handler distributes it across the boxes.
-                  maxLength={index === 0 ? 6 : 1}
-                  textContentType="oneTimeCode"
-                  autoComplete={index === 0 ? 'sms-otp' : 'off'}
-                  selectTextOnFocus
-                />
-              ))}
-            </View>
+            <OtpInput
+              value={otp}
+              onChange={(next) => {
+                setOtp(next);
+                if (next) setError('');
+              }}
+              onComplete={(code) => handleVerify(code)}
+              disabled={isLoading || checking}
+              hasError={!!error}
+            />
 
-            {error ? <Text style={styles.errorText}>{error}</Text> : <View style={styles.errorSpacer} />}
+            <FormError message={error} />
+            <View style={styles.errorSpacer} />
 
             <Button
               title={isResetPin ? 'Verify OTP' : 'Verify & Login'}
               onPress={() => handleVerify()}
-              disabled={otp.join('').length !== 6}
+              disabled={otp.length !== 6 || isLoading || checking}
               size="large"
             />
 
@@ -275,32 +230,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginBottom: SPACING.md,
   },
-  otpContainer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: SPACING.sm,
-    marginBottom: SPACING.lg,
-    marginTop: SPACING.sm,
-  },
-  otpInput: {
-    width: 44,
-    height: 52,
-    borderWidth: 2,
-    borderColor: COLORS.gray200,
-    borderRadius: BORDER_RADIUS.md,
-    fontSize: 20,
-    fontWeight: 'bold',
-    textAlign: 'center',
-    color: COLORS.gray900,
-    backgroundColor: COLORS.gray50,
-  },
-  otpInputFilled: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primaryLighter,
-  },
-  otpInputError: { borderColor: COLORS.error },
-  errorText: { color: COLORS.error, textAlign: 'center', marginBottom: SPACING.md, minHeight: 20 },
-  errorSpacer: { minHeight: 20, marginBottom: SPACING.md },
+  errorSpacer: { height: SPACING.lg },
   resendContainer: { alignItems: 'center', marginTop: SPACING.lg },
   timerText: { fontSize: 14, color: COLORS.gray500 },
   timer: { fontWeight: '600', color: COLORS.primary },

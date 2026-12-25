@@ -18,21 +18,29 @@ import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
 import { finishAuthRedirect } from '@utils/authRedirect';
 import PinInput from '@components/auth/PinInput';
 import { useAuthStore } from '@store';
-import { setLastPhone } from '@/lib/phoneStorage';
+import { rememberPinPhone } from '@/lib/phoneStorage';
+import { isWeakPin, WEAK_PIN_MESSAGE } from '@/lib/pinStrength';
+import { FormError } from '@components/auth/FormError';
 
 type SetPinScreenProps = NativeStackScreenProps<AuthStackParamList, 'SetPin'>;
 type Stage = 'create' | 'confirm';
 
 export const SetPinScreen: React.FC<SetPinScreenProps> = ({ route }) => {
-  const navigation = useNavigation<NativeStackNavigationProp<AuthStackParamList>>();
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { phone, redirect } = route.params ?? {};
   const { setPin, isLoading } = useAuthStore();
   const [stage, setStage] = useState<Stage>('create');
   const [pin, setPinValue] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
+  const [error, setError] = useState('');
 
   const handleFirst = (entered: string) => {
+    if (isWeakPin(entered)) {
+      setError(WEAK_PIN_MESSAGE);
+      setPinValue('');
+      return;
+    }
+    setError('');
     setPinValue(entered);
     setPinConfirm('');
     setStage('confirm');
@@ -40,7 +48,7 @@ export const SetPinScreen: React.FC<SetPinScreenProps> = ({ route }) => {
 
   const handleConfirm = async (entered: string) => {
     if (entered !== pin) {
-      Toast.show({ type: 'error', text1: 'PINs do not match. Try again.' });
+      setError('PINs do not match. Please try again.');
       setStage('create');
       setPinValue('');
       setPinConfirm('');
@@ -48,12 +56,12 @@ export const SetPinScreen: React.FC<SetPinScreenProps> = ({ route }) => {
     }
     try {
       await setPin(entered);
-      if (phone) await setLastPhone(phone);
+      if (phone) await rememberPinPhone(phone);
       Toast.show({ type: 'success', text1: 'PIN set! You can use it next time you log in.' });
       finishAuthRedirect(rootNavigation, redirect);
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err.message || 'Failed to save PIN' });
+      setError(err.message || 'Failed to save PIN');
       setStage('create');
       setPinValue('');
       setPinConfirm('');
@@ -62,7 +70,12 @@ export const SetPinScreen: React.FC<SetPinScreenProps> = ({ route }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+      {/* Already signed in: closing this skips the PIN for now. */}
+      <TouchableOpacity
+        onPress={() => finishAuthRedirect(rootNavigation, redirect)}
+        style={styles.backButton}
+        accessibilityLabel="Skip for now"
+      >
         <MaterialIcons name="arrow-back" size={24} color={COLORS.gray700} />
       </TouchableOpacity>
 
@@ -84,7 +97,9 @@ export const SetPinScreen: React.FC<SetPinScreenProps> = ({ route }) => {
           onChange={stage === 'create' ? setPinValue : setPinConfirm}
           onComplete={stage === 'create' ? handleFirst : handleConfirm}
           disabled={isLoading}
+          hasError={!!error}
         />
+        <FormError message={error} />
         {isLoading && (
           <ActivityIndicator color={COLORS.primary600} style={{ marginTop: SPACING.md }} />
         )}

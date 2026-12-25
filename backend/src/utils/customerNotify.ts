@@ -60,7 +60,10 @@ export async function pushToCustomers(
     );
     const to = allowed.rows.map((r: { id: string }) => r.id);
     if (to.length === 0) return 0;
-    return await sendExpoPushToUsers(to, message);
+    // The channel the customer app makes (ORDER_CHANNEL_ID in its
+    // notification.service.ts): sound and a banner, not a silent tray entry.
+    // An older app without it falls back to Android's own channel.
+    return await sendExpoPushToUsers(to, { channelId: 'default', ...message });
   } catch (err) {
     logger.warn('pushToCustomers failed', { error: (err as Error).message });
     return 0;

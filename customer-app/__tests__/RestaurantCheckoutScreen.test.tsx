@@ -37,6 +37,7 @@ const mockCart: any = {
 jest.mock('@store/restaurantCartStore', () => ({ useRestaurantCart: () => mockCart }));
 jest.mock('@components/checkout/CheckoutMapPicker', () => ({ CheckoutMapPicker: () => null }));
 jest.mock('@/lib/geolocation', () => ({ getAccuratePosition: jest.fn() }));
+jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: () => [{ granted: false }, jest.fn()] }));
 jest.mock('@/lib/pickDoorPhoto', () => ({ pickDoorPhotoFromLibrary: jest.fn() }));
 
 import { RestaurantCheckoutScreen } from '@screens/restaurant/RestaurantCheckoutScreen';

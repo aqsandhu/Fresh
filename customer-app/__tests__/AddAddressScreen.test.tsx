@@ -4,10 +4,12 @@ import React from 'react';
 import { Alert } from 'react-native';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 
+let mockParams: Record<string, unknown> = { returnTo: 'profile' };
+jest.mock('@/context/CityContext', () => ({ useSelectedCityName: () => 'Jhelum' }));
 jest.mock('@react-navigation/native', () => ({
   ...jest.requireActual('@react-navigation/native'),
   useNavigation: () => ({ navigate: jest.fn(), goBack: jest.fn() }),
-  useRoute: () => ({ params: { returnTo: 'profile' } }),
+  useRoute: () => ({ params: mockParams }),
 }));
 jest.mock('react-native-maps', () => {
   const { View } = jest.requireActual('react-native');
@@ -39,6 +41,7 @@ const gujratSquare = [[74.0, 32.5], [74.1, 32.5], [74.1, 32.6], [74.0, 32.6]];
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockParams = { returnTo: 'profile' };
   productService.getServiceArea.mockResolvedValue({ success: true, data: { enabled: false, polygons: [] } });
   addressService.createAddress.mockResolvedValue({ success: true, data: { id: 'addr-9' } });
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
@@ -72,6 +75,36 @@ describe('AddAddressScreen', () => {
     expect(sent.latitude).toBeUndefined();
     expect(sent.longitude).toBeUndefined();
     expect(sent.fullAddress).toBe('House 12, Street 4, Gujrat');
+    // The city the customer shops in, not the server's guess.
+    expect(sent.city).toBe('Jhelum');
+  });
+
+  it('editing shows and sends only what was typed — the area and city are not added again each time', async () => {
+    mockParams = { returnTo: 'profile', addressId: 'a1' };
+    addressService.getAddressById.mockResolvedValue({
+      success: true,
+      data: { id: 'a1', label: 'home', writtenAddress: 'House 5', areaName: 'Model Town', city: 'Gujrat', fullAddress: 'House 5, Model Town, Gujrat' },
+    });
+    addressService.updateAddress.mockResolvedValue({ success: true, data: { id: 'a1' } });
+    const s = await renderReady();
+    expect(s.getByText('Edit Address')).toBeTruthy();
+    expect(s.getByDisplayValue('House 5')).toBeTruthy();
+    fireEvent.press(s.getByText('Update Address'));
+    await waitFor(() => expect(addressService.updateAddress).toHaveBeenCalledTimes(1));
+    const [, sent] = addressService.updateAddress.mock.calls[0];
+    expect(sent.fullAddress).toBe('House 5');
+    expect(sent).not.toHaveProperty('city');
+    expect(sent).not.toHaveProperty('isDefault'); // it used to take the "default" mark away
+  });
+
+  it('without internet it says the address was NOT saved', async () => {
+    addressService.createAddress.mockRejectedValue(new Error('Network Error'));
+    const s = await renderReady();
+    fireEvent.changeText(s.getByPlaceholderText('House number, street, area...'), 'House 12');
+    fireEvent.press(s.getByText('Save Address'));
+    await waitFor(() =>
+      expect(Alert.alert).toHaveBeenCalledWith('No internet connection', expect.stringMatching(/not saved/))
+    );
   });
 
   it('a pin the customer tapped is sent', async () => {

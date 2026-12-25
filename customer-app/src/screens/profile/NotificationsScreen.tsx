@@ -18,6 +18,7 @@ import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
 import { getRelativeTime } from '@utils/helpers';
 import { EmptyState } from '@components';
 import { useNotificationStore } from '@store';
+import { openNotification } from '@/lib/openNotification';
 
 const getNotificationIcon = (type: NotificationType | string): string => {
   switch (type) {
@@ -120,14 +121,7 @@ export const NotificationsScreen: React.FC = () => {
       await markAsRead(notification.id);
     }
 
-    // Navigate based on notification type
-    if (notification.data?.orderId) {
-      // Navigate to order detail
-      // navigation.navigate('OrderDetail', { orderId: notification.data.orderId });
-    } else if (notification.data?.requestId) {
-      // Navigate to atta tracking
-      // navigation.navigate('AttaTracking', { requestId: notification.data.requestId });
-    }
+    openNotification(notification);
   };
 
   const renderNotification = ({ item }: { item: Notification }) => {

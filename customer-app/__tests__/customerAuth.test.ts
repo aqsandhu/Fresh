@@ -15,6 +15,9 @@ jest.mock('@services/socket.service', () => ({ socketService: { disconnect: jest
 
 import { authService } from '@services/auth.service';
 import { useAuthStore } from '@/store/authStore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { setRegisteredPushToken } from '@/lib/pushToken';
+import { STORAGE_KEYS } from '@utils/constants';
 
 const secure = jest.requireMock('@/lib/secureTokens') as { storeTokens: jest.Mock; setStoredToken: jest.Mock; clearTokens: jest.Mock };
 const user = { id: 'u1', fullName: 'Ali', phone: '+923001234567' };
@@ -93,7 +96,7 @@ describe('auth store', () => {
     expect(store().isAuthenticated).toBe(true);
     useAuthStore.setState({ isAuthenticated: false });
     await store().register('0300', '123456', 'Ali');
-    expect(store().user).toEqual(user);
+    expect(store().user).toMatchObject(user);
     useAuthStore.setState({ isAuthenticated: false });
     await store().resetPinAndLogin('0300', '123456', '4321');
     expect(store().isAuthenticated).toBe(true);
@@ -125,6 +128,42 @@ describe('auth store', () => {
     expect(store().pinVerifiedAt).not.toBeNull();
     store().setLoading(true);
     expect(store().isLoading).toBe(true);
+  });
+
+  it("a new customer's name shows at once (the server sends full_name, the profile reads fullName)", async () => {
+    const fromServer = { id: 'u9', full_name: 'Abdul Q', phone: user.phone };
+    mockApi.post.mockResolvedValue({ data: { success: true, data: { user: fromServer, tokens: { accessToken: 'a', refreshToken: 'r' } } } });
+    await store().register('0300', '123456', 'Abdul Q');
+    expect(store().user?.fullName).toBe('Abdul Q');
+    expect(JSON.parse((await AsyncStorage.getItem(STORAGE_KEYS.USER))!)).toMatchObject({ fullName: 'Abdul Q' });
+  });
+
+  it('an edited name is still there after closing and opening the app', async () => {
+    useAuthStore.setState({ user: { ...user, full_name: 'Ali' } as never });
+    store().updateUser({ fullName: 'Ali Khan' });
+    await Promise.resolve();
+    // What AppNavigator reads at start:
+    store().setUser(JSON.parse((await AsyncStorage.getItem(STORAGE_KEYS.USER))!));
+    expect(store().user).toMatchObject({ fullName: 'Ali Khan', full_name: 'Ali Khan' });
+    store().updateUser({ full_name: 'Ali Raza' });
+    expect(store().user?.fullName).toBe('Ali Raza');
+  });
+
+  it('app start takes the name from the server; offline keeps the saved one', async () => {
+    useAuthStore.setState({ user: user as never, isAuthenticated: true });
+    mockApi.get.mockResolvedValueOnce({ data: { success: true, data: { id: 'u1', full_name: 'Ali (web)' } } });
+    await store().refreshUser();
+    expect(store().user).toMatchObject({ fullName: 'Ali (web)', phone: user.phone });
+    mockApi.get.mockRejectedValueOnce(new Error('offline'));
+    await store().refreshUser();
+    expect(store().user?.fullName).toBe('Ali (web)');
+  });
+
+  it("signing out takes this phone off the customer's notification list", async () => {
+    await setRegisteredPushToken('ExponentPushToken[x]');
+    mockApi.post.mockResolvedValue({ data: { success: true } });
+    await authService.logout();
+    expect(mockApi.post).toHaveBeenCalledWith('/auth/logout', { refreshToken: 'refresh-1', pushToken: 'ExponentPushToken[x]' });
   });
 
   it('the token never goes into the persisted blob', () => {

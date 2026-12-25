@@ -3,6 +3,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import Toast from 'react-native-toast-message';
+import { toastConfig } from '@components/common/toastConfig';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { RootStackParamList } from '@app-types';
 import { COLORS, STORAGE_KEYS } from '@utils/constants';
@@ -22,7 +23,7 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 
 const RootNavigator: React.FC = () => {
   const { isReady, selectedCityId } = useCityContext();
-  const { isAuthenticated, setToken, setUser } = useAuthStore();
+  const { isAuthenticated, setToken, setUser, refreshUser } = useAuthStore();
   // The cart belongs to the account: keep this device in line with it.
   useSavedCartSync();
   const prevAuth = useRef(isAuthenticated);
@@ -36,6 +37,8 @@ const RootNavigator: React.FC = () => {
         if (token && userJson) {
           setToken(token);
           setUser(JSON.parse(userJson));
+          // Then the profile as the server has it now (name, picture).
+          void refreshUser();
         }
       } catch (error) {
         console.error('Error checking auth:', error);
@@ -44,7 +47,7 @@ const RootNavigator: React.FC = () => {
       }
     };
     checkAuth();
-  }, [setToken, setUser]);
+  }, [setToken, setUser, refreshUser]);
 
   useEffect(() => {
     if (isAuthenticated && !prevAuth.current) {
@@ -90,7 +93,7 @@ const RootNavigator: React.FC = () => {
           options={{ animation: 'slide_from_bottom' }}
         />
       </Stack.Navigator>
-      <Toast />
+      <Toast config={toastConfig} />
     </>
   );
 };

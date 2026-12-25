@@ -20,6 +20,8 @@ export function friendlyErrorMessage(error: unknown): string {
     }
     const status = error.response.status;
     const serverMessage = (error.response.data as { message?: unknown } | undefined)?.message;
+    // 503 is written for the customer ("we could not check your PIN, try again").
+    if (status === 503 && typeof serverMessage === 'string' && serverMessage) return serverMessage;
     if (status >= 500) return SERVER_MESSAGE;
     if (status === 429) return typeof serverMessage === 'string' && serverMessage ? serverMessage : BUSY_MESSAGE;
     if (typeof serverMessage === 'string' && serverMessage) return serverMessage;

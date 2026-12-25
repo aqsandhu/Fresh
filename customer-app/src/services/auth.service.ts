@@ -1,5 +1,6 @@
 import apiClient, { handleApiError } from './api';
 import { getStoredRefreshToken } from '@/lib/secureTokens';
+import { forgetRegisteredPushToken, getRegisteredPushToken } from '@/lib/pushToken';
 import { ApiResponse, User } from '@app-types';
 
 export interface SendOtpRequest {
@@ -18,6 +19,7 @@ export interface RegisterRequest {
   full_name: string;
   email?: string;
   password?: string;
+  verificationToken?: string;
 }
 
 export interface AuthTokens {
@@ -41,6 +43,8 @@ export interface SendOtpResponse {
 export interface AuthResponse {
   user: User;
   tokens: AuthTokens;
+  /** Code sign-in only: whether the account has a PIN. */
+  hasPin?: boolean;
 }
 
 /** Profile fields the server takes in its own (snake_case) names. */
@@ -58,6 +62,26 @@ class AuthService {
       return response.data;
     } catch (error) {
       throw handleApiError(error);
+    }
+  }
+
+  /**
+   * Is this code right? Asked on the code screen itself (sign-up, forgot PIN).
+   * Returns the pass for the next step; undefined when the server does not know
+   * this question yet — the code is then checked on the next step, as before.
+   */
+  async checkOtpCode(
+    phone: string,
+    code: string,
+    purpose: 'register' | 'reset_pin'
+  ): Promise<string | undefined> {
+    try {
+      const response = await apiClient.post('/auth/verify-otp', { phone, code, purpose });
+      return response.data?.data?.verificationToken;
+    } catch (error) {
+      const failure = handleApiError(error);
+      if (failure.statusCode === 404) return undefined;
+      throw failure;
     }
   }
 
@@ -102,7 +126,16 @@ class AuthService {
       // Send the refresh token so the server revokes THIS session (an empty
       // body revoked nothing — the token kept working after sign-out).
       const refreshToken = await getStoredRefreshToken();
-      const response = await apiClient.post('/auth/logout', refreshToken ? { refreshToken } : undefined);
+      // …and this phone's push token, or the next person signing in here would
+      // keep getting this customer's order messages.
+      const pushToken = await getRegisteredPushToken();
+      const response = await apiClient.post(
+        '/auth/logout',
+        refreshToken || pushToken
+          ? { ...(refreshToken ? { refreshToken } : {}), ...(pushToken ? { pushToken } : {}) }
+          : undefined
+      );
+      await forgetRegisteredPushToken();
       return response.data;
     } catch (error) {
       throw handleApiError(error);
@@ -179,10 +212,16 @@ class AuthService {
   async resetPinWithCode(
     phone: string,
     code: string,
-    newPin: string
+    newPin: string,
+    verificationToken?: string
   ): Promise<ApiResponse<{ ok: boolean }>> {
     try {
-      const response = await apiClient.post('/auth/reset-pin', { phone, code, newPin });
+      const response = await apiClient.post('/auth/reset-pin', {
+        phone,
+        code,
+        newPin,
+        ...(verificationToken ? { verificationToken } : {}),
+      });
       return response.data;
     } catch (error) {
       throw handleApiError(error);

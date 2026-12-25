@@ -9,6 +9,7 @@ import Toast from 'react-native-toast-message';
 import { RootStackParamList } from '@app-types';
 import { COLORS, SPACING, BORDER_RADIUS } from '@utils/constants';
 import PinInput from '@components/auth/PinInput';
+import { FormError } from '@components/auth/FormError';
 import { useAuthStore } from '@store';
 import { maskPhone, PIN_STALE_MS } from '@/lib/phoneStorage';
 
@@ -22,6 +23,7 @@ export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, chi
   const { user, isAuthenticated, pinVerifiedAt, verifyWithPin } = useAuthStore();
   const [pin, setPin] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
+  const [error, setError] = useState('');
   const [stale, setStale] = useState(() => {
     if (!pinVerifiedAt) return true;
     return Date.now() - pinVerifiedAt > thresholdMs;
@@ -37,10 +39,11 @@ export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, chi
 
   const handleVerify = async (entered: string) => {
     if (!user?.phone) {
-      Toast.show({ type: 'error', text1: 'Session error. Please log in again.' });
+      setError('Session error. Please log in again.');
       return;
     }
     setIsVerifying(true);
+    setError('');
     try {
       await verifyWithPin(user.phone, entered);
       setStale(false);
@@ -48,7 +51,7 @@ export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, chi
       Toast.show({ type: 'success', text1: 'Verified' });
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err.message || 'Wrong PIN. Please try again.' });
+      setError(err.message || 'Wrong PIN. Please try again.');
       setPin('');
     } finally {
       setIsVerifying(false);
@@ -74,7 +77,8 @@ export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, chi
         <Text style={styles.title}>Welcome back</Text>
         <Text style={styles.subtitle}>Enter your 4-digit PIN to continue</Text>
         <Text style={styles.phone}>{maskPhone(user.phone)}</Text>
-        <PinInput value={pin} onChange={setPin} onComplete={handleVerify} disabled={isVerifying} />
+        <PinInput value={pin} onChange={setPin} onComplete={handleVerify} disabled={isVerifying} hasError={!!error} />
+        <FormError message={error} />
         {isVerifying && (
           <View style={styles.verifyingRow}>
             <ActivityIndicator size="small" color={COLORS.primary600} />
@@ -83,7 +87,7 @@ export const PinReauthGate: React.FC<Props> = ({ thresholdMs = PIN_STALE_MS, chi
         )}
         <TouchableOpacity
           style={styles.linkBtn}
-          onPress={() => rootNavigation.navigate('Auth', { screen: 'Login', params: { redirect: 'CartFlow' } })}
+          onPress={() => rootNavigation.navigate('Auth', { screen: 'Login', params: { redirect: 'CartFlow', another: true } })}
         >
           <Text style={styles.linkText}>Login with another number</Text>
         </TouchableOpacity>

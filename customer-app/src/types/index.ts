@@ -60,6 +60,8 @@ export interface User {
   avatar?: string;
   role?: string;
   status?: string;
+  notification_enabled?: boolean;
+  preferred_language?: string;
 }
 
 export interface Category {
@@ -265,6 +267,9 @@ export interface Notification {
   message: string;
   isRead: boolean;
   createdAt: string;
+  /** The order it is about, and the website page it leads to. */
+  orderId?: string | null;
+  actionUrl?: string | null;
   data?: Record<string, unknown>;
 }
 
@@ -309,6 +314,8 @@ export type AuthStackParamList = {
         another?: boolean;
         initialStep?: 'newPin';
         resetCode?: string;
+        /** Pass from the code screen: the code was already checked there. */
+        verificationToken?: string;
       }
     | undefined;
   OTP: {
@@ -323,6 +330,7 @@ export type AuthStackParamList = {
   Register: {
     phone?: string;
     code?: string;
+    verificationToken?: string;
     autoOtp?: boolean;
     redirect?: string;
   };

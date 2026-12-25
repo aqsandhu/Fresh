@@ -24,7 +24,7 @@ describe('pushToCustomers', () => {
     await pushToCustomers(['u1', 'u2', 'u1', null], { title: 't', body: 'b' });
     expect(mockQuery.mock.calls[0][0]).toContain('notification_enabled IS DISTINCT FROM FALSE');
     expect(mockQuery.mock.calls[0][1]).toEqual([['u1', 'u2']]);
-    expect(mockSend).toHaveBeenCalledWith(['u1'], { title: 't', body: 'b' });
+    expect(mockSend).toHaveBeenCalledWith(['u1'], { channelId: 'default', title: 't', body: 'b' });
   });
 
   it('sends nothing when everyone opted out', async () => {

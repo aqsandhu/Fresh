@@ -8,7 +8,8 @@ import { useAuthStore } from '@store';
 import { isWeakPin, WEAK_PIN_MESSAGE } from '@/lib/pinStrength';
 import { authService } from '@services/auth.service';
 import { isOtpBypassEnabled, otpBypassHint } from '@/utils/otpBypass';
-import { getLastPhone, maskPhone, setLastPhone } from '@/lib/phoneStorage';
+import { getLastPhone, isPinPhone, maskPhone, rememberPinPhone, setLastPhone } from '@/lib/phoneStorage';
+import { FormError } from '@components/auth/FormError';
 import { getDevicePhoneNumber, startSmsOtpListener } from '@/lib/phoneAutoFill';
 
 type Step = 'phone' | 'pin' | 'otp' | 'register';
@@ -35,14 +36,22 @@ export const CheckoutAuthPanel: React.FC = () => {
   const [otpPurpose, setOtpPurpose] = useState<'login' | 'register'>('login');
   const [otpChannel, setOtpChannel] = useState<'whatsapp' | 'sms' | undefined>(undefined);
   const verifiedCodeRef = useRef('');
+  const verificationTokenRef = useRef<string | undefined>(undefined);
+  /** Why this step was refused — stays on the step until the next try. */
+  const [stepError, setStepError] = useState('');
 
   const [regName, setRegName] = useState('');
   const [regPin, setRegPin] = useState('');
 
   useEffect(() => {
-    getLastPhone().then((saved) => {
+    getLastPhone().then(async (saved) => {
       if (saved) {
         setPhone(saved);
+        // Signed in here with a PIN before → straight to the PIN.
+        if (await isPinPhone(saved)) {
+          setNormalizedPhone(saved);
+          setStep('pin');
+        }
         return;
       }
       // Android: no remembered number — offer the SIM number via Google's
@@ -71,6 +80,7 @@ export const CheckoutAuthPanel: React.FC = () => {
     purpose: 'login' | 'register',
     channel?: 'whatsapp' | 'sms'
   ) => {
+    setStepError('');
     const result = await sendOtp(value, channel);
     setOtpChannel(result.channel);
     setOtpPurpose(purpose);
@@ -86,7 +96,20 @@ export const CheckoutAuthPanel: React.FC = () => {
     }
   };
 
+  /** "Forgot PIN" / "send by SMS": a refusal used to go unseen — the tap just did nothing. */
+  const requestCode = async (purpose: 'login' | 'register', channel?: 'whatsapp' | 'sms') => {
+    setLoading(true);
+    try {
+      await startOtp(normalizedPhone || phone, purpose, channel);
+    } catch (errCaught: unknown) {
+      setStepError(asCaughtError(errCaught).message || 'Could not send the code. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const submitPhone = async () => {
+    setStepError('');
     const value = phone.trim();
     if (!PHONE_RE.test(value)) {
       Toast.show({ type: 'error', text1: 'Enter a valid number (03XXXXXXXXX)' });
@@ -108,7 +131,7 @@ export const CheckoutAuthPanel: React.FC = () => {
       }
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err?.message || 'Could not start sign-in' });
+      setStepError(err?.message || 'Could not start sign-in. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -117,15 +140,16 @@ export const CheckoutAuthPanel: React.FC = () => {
   const submitPin = async (pinArg?: string) => {
     // Explicit arg avoids the stale-closure state on auto-submit.
     const pinValue = pinArg ?? pin;
-    if (pinValue.length !== 4) return;
+    if (pinValue.length !== 4 || loading) return;
     setLoading(true);
+    setStepError('');
     try {
       await verifyWithPin(normalizedPhone || phone, pinValue);
-      await setLastPhone(normalizedPhone || phone);
+      await rememberPinPhone(normalizedPhone || phone);
       Toast.show({ type: 'success', text1: 'Signed in!' });
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err?.message || 'Invalid PIN' });
+      setStepError(err?.message || 'Wrong PIN. Please try again.');
       setPin('');
     } finally {
       setLoading(false);
@@ -135,10 +159,13 @@ export const CheckoutAuthPanel: React.FC = () => {
   const submitOtp = async (otpArg?: string) => {
     // Explicit arg avoids the stale-closure state on auto-submit / zero-tap.
     const code = otpArg ?? otp;
-    if (code.length !== 6) return;
+    if (code.length !== 6 || loading) return;
     setLoading(true);
+    setStepError('');
     try {
       if (otpPurpose === 'register') {
+        // Checked here, not after the name and PIN have been typed.
+        verificationTokenRef.current = await authService.checkOtpCode(normalizedPhone || phone, code, 'register');
         verifiedCodeRef.current = code;
         setRegName('');
         setRegPin('');
@@ -151,7 +178,7 @@ export const CheckoutAuthPanel: React.FC = () => {
       }
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err?.message || 'Invalid OTP' });
+      setStepError(err?.message || 'Invalid OTP. Please try again.');
       setOtp('');
     } finally {
       setLoading(false);
@@ -160,28 +187,36 @@ export const CheckoutAuthPanel: React.FC = () => {
 
   const submitRegister = async () => {
     if (regName.trim().length < 2) {
-      Toast.show({ type: 'error', text1: 'Please enter your name' });
+      setStepError('Please enter your name');
       return;
     }
     if (regPin.length !== 4) {
-      Toast.show({ type: 'error', text1: 'Choose a 4-digit PIN' });
+      setStepError('Choose a 4-digit PIN');
       return;
     }
     // Before the account exists (B33): a refused PIN used to leave the new
     // account without one.
     if (isWeakPin(regPin)) {
-      Toast.show({ type: 'error', text1: WEAK_PIN_MESSAGE });
+      setStepError(WEAK_PIN_MESSAGE);
       return;
     }
     setLoading(true);
+    setStepError('');
     try {
-      await register(normalizedPhone || phone, verifiedCodeRef.current, regName.trim());
+      await register(
+        normalizedPhone || phone,
+        verifiedCodeRef.current,
+        regName.trim(),
+        undefined,
+        undefined,
+        verificationTokenRef.current
+      );
       await savePin(regPin);
-      await setLastPhone(normalizedPhone || phone);
+      await rememberPinPhone(normalizedPhone || phone);
       Toast.show({ type: 'success', text1: 'Account ready — signed in!' });
     } catch (errCaught: unknown) {
       const err = asCaughtError(errCaught);
-      Toast.show({ type: 'error', text1: err?.message || 'Could not finish sign-up' });
+      setStepError(err?.message || 'Could not finish sign-up. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -191,6 +226,7 @@ export const CheckoutAuthPanel: React.FC = () => {
     setStep('phone');
     setPin('');
     setOtp('');
+    setStepError('');
     setOtpPurpose('login');
   };
 
@@ -228,7 +264,8 @@ export const CheckoutAuthPanel: React.FC = () => {
             textContentType="telephoneNumber"
             autoComplete="tel"
           />
-          <PrimaryButton label="Continue" loading={loading} onPress={submitPhone} />
+          <FormError message={stepError} />
+          <PrimaryButton label="Continue" loading={loading} onPress={() => void submitPhone()} />
           <Text style={styles.hint}>
             New here? Bas apna number daalein — hum OTP se verify karke PIN set karwa denge.
           </Text>
@@ -255,8 +292,9 @@ export const CheckoutAuthPanel: React.FC = () => {
             maxLength={4}
             autoFocus
           />
-          <PrimaryButton label="Sign in" loading={loading} onPress={submitPin} />
-          <TouchableOpacity onPress={() => startOtp(normalizedPhone || phone, 'login')} disabled={loading}>
+          <FormError message={stepError} />
+          <PrimaryButton label="Sign in" loading={loading} onPress={() => void submitPin()} />
+          <TouchableOpacity onPress={() => void requestCode('login')} disabled={loading}>
             <Text style={styles.linkText}>Forgot PIN? Sign in with OTP</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={backToPhone} disabled={loading}>
@@ -289,6 +327,7 @@ export const CheckoutAuthPanel: React.FC = () => {
             autoComplete="sms-otp"
             autoFocus
           />
+          <FormError message={stepError} />
           <PrimaryButton
             label={otpPurpose === 'register' ? 'Verify number' : 'Verify & sign in'}
             loading={loading}
@@ -296,7 +335,7 @@ export const CheckoutAuthPanel: React.FC = () => {
           />
           {otpChannel === 'whatsapp' && (
             <TouchableOpacity
-              onPress={() => startOtp(normalizedPhone || phone, otpPurpose, 'sms').catch(() => undefined)}
+              onPress={() => void requestCode(otpPurpose, 'sms')}
               disabled={loading}
             >
               <Text style={styles.mutedLink}>WhatsApp not received? Send via SMS</Text>
@@ -333,6 +372,7 @@ export const CheckoutAuthPanel: React.FC = () => {
             onChangeText={(t) => setRegPin(t.replace(/\D/g, '').slice(0, 4))}
             maxLength={4}
           />
+          <FormError message={stepError} />
           <PrimaryButton label="Create account & continue" loading={loading} onPress={submitRegister} />
           <TouchableOpacity onPress={backToPhone} disabled={loading}>
             <Text style={styles.mutedLink}>← Start over</Text>

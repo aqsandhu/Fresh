@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import apiClient from './api';
@@ -9,6 +10,9 @@ type NotificationListPayload = Notification[] | {
   notifications?: Notification[];
   unreadCount?: number;
 };
+
+/** Also in app.json (defaultChannel) and in the backend's customerNotify.ts. */
+const ORDER_CHANNEL_ID = 'default';
 
 let notificationsModule: NotificationsModule | null = null;
 let handlerConfigured = false;
@@ -35,33 +39,46 @@ function getNotifications(): NotificationsModule | null {
 }
 
 class NotificationService {
-  async registerForPushNotifications(): Promise<string | null> {
+  /**
+   * This phone's push address. Throws when the phone could not give one (no
+   * Firebase file in the build, no internet) — see lib/pushRegistration.ts.
+   */
+  async getPushToken({ ask }: { ask: boolean }): Promise<
+    { token: string } | { token: null; reason: 'blocked' | 'unsupported' }
+  > {
     const Notifications = getNotifications();
-    if (!Notifications) return null;
+    if (!Notifications || !Device.isDevice) return { token: null, reason: 'unsupported' };
 
-    let token = null;
-
-    if (Device.isDevice) {
-      const { status: existingStatus } = await Notifications.getPermissionsAsync();
-      let finalStatus = existingStatus;
-
-      if (existingStatus !== 'granted') {
-        const { status } = await Notifications.requestPermissionsAsync();
-        finalStatus = status;
-      }
-
-      if (finalStatus !== 'granted') {
-        return null;
-      }
-
-      token = (
-        await Notifications.getExpoPushTokenAsync({
-          projectId: Constants.expoConfig?.extra?.eas?.projectId,
-        })
-      ).data;
+    // Android 13+ asks for permission only once the app has a channel, and a
+    // message without a channel stays silent in the tray: make it first.
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(ORDER_CHANNEL_ID, {
+        name: 'Orders and offers',
+        importance: Notifications.AndroidImportance.MAX,
+        sound: 'default',
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#2E7D32',
+      });
     }
 
-    return token;
+    let { status } = await Notifications.getPermissionsAsync();
+    if (status !== 'granted' && ask) {
+      ({ status } = await Notifications.requestPermissionsAsync());
+    }
+    if (status !== 'granted') return { token: null, reason: 'blocked' };
+
+    const { data } = await Notifications.getExpoPushTokenAsync({
+      projectId: Constants.expoConfig?.extra?.eas?.projectId,
+    });
+    return { token: data };
+  }
+
+  /** The phone got a new address (app data restored, Google renewed it). */
+  addPushTokenListener(handler: () => void): () => void {
+    const Notifications = getNotifications();
+    if (!Notifications) return () => {};
+    const sub = Notifications.addPushTokenListener(() => handler());
+    return () => sub.remove();
   }
 
   async sendPushTokenToServer(token: string): Promise<ApiResponse<{ message: string }>> {
@@ -147,20 +164,34 @@ class NotificationService {
   }
 
   /**
-   * Subscribe to push-notification taps. Returns an unsubscribe function.
-   * No-op (returns a dummy unsubscriber) when expo-notifications is unavailable.
+   * Taps on a phone notification, the one that STARTED the app included (that
+   * tap happens before any listener exists). Each tap is handed over once.
    */
   addNotificationResponseListener(
     handler: (data: Record<string, any>) => void
   ): () => void {
     const Notifications = getNotifications();
     if (!Notifications) return () => {};
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = response?.notification?.request?.content?.data;
-      if (data && typeof data === 'object') {
-        handler(data as Record<string, any>);
+    const seen = new Set<string>();
+    const handOver = (response: import('expo-notifications').NotificationResponse | null) => {
+      const request = response?.notification?.request;
+      const data = request?.content?.data;
+      if (!request || !data || typeof data !== 'object' || seen.has(request.identifier)) return;
+      seen.add(request.identifier);
+      try {
+        // Otherwise the next start would open the same order again.
+        Notifications.clearLastNotificationResponse();
+      } catch {
+        /* older module: `seen` still covers this run */
       }
-    });
+      handler(data as Record<string, any>);
+    };
+    const sub = Notifications.addNotificationResponseReceivedListener(handOver);
+    try {
+      handOver(Notifications.getLastNotificationResponse());
+    } catch {
+      /* nothing to replay */
+    }
     return () => sub.remove();
   }
 

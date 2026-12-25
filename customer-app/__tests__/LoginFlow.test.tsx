@@ -15,8 +15,9 @@ jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { sh
 jest.mock('@utils/otpBypass', () => ({ noteServerOtpMode: () => undefined, isBuildTimeOtpBypass: () => false, isOtpBypassEnabled: () => false, otpBypassHint: () => '', isValidOtpBypassCode: () => false, getOtpBypassCode: () => '' }));
 jest.mock('@/lib/phoneAutoFill', () => ({ getDevicePhoneNumber: async () => null, startSmsOtpListener: () => () => undefined, e164ToLocalPk: () => null }));
 jest.mock('@/lib/phoneStorage', () => ({
-  getLastPhone: async () => null,
-  setLastPhone: jest.fn(async () => undefined),
+  getLastPhone: jest.fn(async () => null),
+  isPinPhone: jest.fn(async () => false),
+  rememberPinPhone: jest.fn(async () => undefined),
   clearLastPhone: jest.fn(async () => undefined),
   maskPhone: (p: string) => p,
   PIN_STALE_MS: 1,
@@ -39,7 +40,7 @@ import { LoginScreen } from '@screens/auth/LoginScreen';
 const auth = require('@store').__auth;
 const { authService } = require('@services/auth.service');
 const { finishAuthRedirect } = require('@utils/authRedirect');
-const Toast = require('react-native-toast-message').default;
+const phoneStorage = require('@/lib/phoneStorage');
 
 async function submitPhone(s: ReturnType<typeof render>, status: Record<string, unknown>) {
   authService.pinStatus.mockResolvedValue({ success: true, data: status });
@@ -74,10 +75,53 @@ describe('Login flows', () => {
     await submitPhone(s, { exists: true, hasPin: true, fullName: 'Ali' });
     auth.verifyWithPin.mockRejectedValueOnce(new Error('Invalid PIN'));
     fireEvent.changeText(await s.findByTestId('pin'), '1111');
-    await waitFor(() => expect(Toast.show).toHaveBeenCalledWith(expect.objectContaining({ text1: 'Invalid PIN' })));
+    expect(await s.findByText('Invalid PIN')).toBeTruthy();
     expect(finishAuthRedirect).not.toHaveBeenCalled();
     fireEvent.changeText(s.getByTestId('pin'), '4826');
     await waitFor(() => expect(finishAuthRedirect).toHaveBeenCalled());
+  });
+
+  it('the reason for a refused PIN stays in full until the next try (it was a one-line pop-up)', async () => {
+    const s = render(<LoginScreen />);
+    await submitPhone(s, { exists: true, hasPin: true });
+    const reason = 'Too many wrong PIN attempts. Please try again in 15 minutes, or tap "Forgot PIN" to set a new one.';
+    auth.verifyWithPin.mockRejectedValueOnce(new Error(reason));
+    fireEvent.changeText(await s.findByTestId('pin'), '1111');
+    const shown = await s.findByText(reason);
+    expect(shown.props.numberOfLines).toBeUndefined();
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    fireEvent.changeText(s.getByTestId('pin'), '48'); // typing alone does not remove it
+    expect(s.getByText(reason)).toBeTruthy();
+    fireEvent.changeText(s.getByTestId('pin'), '4826'); // the next try does
+    await waitFor(() => expect(s.queryByText(reason)).toBeNull());
+  });
+
+  it('signed out on this phone, back again: straight to the PIN — no number, no code, no server needed', async () => {
+    phoneStorage.getLastPhone.mockResolvedValueOnce('03451234567');
+    phoneStorage.isPinPhone.mockResolvedValueOnce(true);
+    authService.pinStatus.mockRejectedValue(new Error('server asleep'));
+    const s = render(<LoginScreen />);
+    fireEvent.changeText(await s.findByTestId('pin'), '4826');
+    await waitFor(() => expect(auth.verifyWithPin).toHaveBeenCalledWith('03451234567', '4826'));
+    await waitFor(() => expect(phoneStorage.rememberPinPhone).toHaveBeenCalledWith('03451234567'));
+    expect(auth.sendOtp).not.toHaveBeenCalled();
+    expect(authService.pinStatus).not.toHaveBeenCalled();
+  });
+
+  it('"already registered" from sign-up lands on the PIN, not on the number again', async () => {
+    mockRoute.params = { phone: '03451234567' };
+    authService.pinStatus.mockResolvedValue({ success: true, data: { exists: true, hasPin: true } });
+    const s = render(<LoginScreen />);
+    expect(await s.findByTestId('pin')).toBeTruthy();
+  });
+
+  it('somebody else on this phone can choose another number', async () => {
+    phoneStorage.getLastPhone.mockResolvedValueOnce('03451234567');
+    phoneStorage.isPinPhone.mockResolvedValueOnce(true);
+    const s = render(<LoginScreen />);
+    fireEvent.press(await s.findByText('Login with another number'));
+    expect(await s.findByPlaceholderText('03XX-XXXXXXX')).toBeTruthy();
+    expect(phoneStorage.clearLastPhone).toHaveBeenCalled();
   });
 
   it('forgot PIN sends a code for a PIN reset', async () => {
@@ -88,18 +132,18 @@ describe('Login flows', () => {
   });
 
   it('new PIN after a reset: mismatch and easy PINs are refused before using the code (B33)', async () => {
-    mockRoute.params = { initialStep: 'newPin', resetCode: '482193', phone: '03451234567' };
+    mockRoute.params = { initialStep: 'newPin', resetCode: '482193', verificationToken: 'pass-1', phone: '03451234567' };
     const s = render(<LoginScreen />);
     const [first, second] = await s.findAllByTestId('pin');
     fireEvent.changeText(first, '4826');
     fireEvent.changeText(second, '4827');
     fireEvent.press(s.getByText('Save PIN & Continue'));
-    expect(Toast.show).toHaveBeenCalledWith(expect.objectContaining({ text1: 'PINs do not match. Please try again.' }));
+    expect(s.getByText('PINs do not match. Please try again.')).toBeTruthy();
 
     fireEvent.changeText(first, '1234');
     fireEvent.changeText(second, '1234');
     fireEvent.press(s.getByText('Save PIN & Continue'));
-    expect(Toast.show).toHaveBeenCalledWith(expect.objectContaining({ text1: expect.stringMatching(/too easy to guess/) }));
+    expect(s.getByText(/too easy to guess/)).toBeTruthy();
     expect(auth.resetPinAndLogin).not.toHaveBeenCalled();
 
     fireEvent.changeText(first, '4826');
@@ -107,6 +151,6 @@ describe('Login flows', () => {
     await act(async () => {
       fireEvent.press(s.getByText('Save PIN & Continue'));
     });
-    await waitFor(() => expect(auth.resetPinAndLogin).toHaveBeenCalledWith('03451234567', '482193', '4826'));
+    await waitFor(() => expect(auth.resetPinAndLogin).toHaveBeenCalledWith('03451234567', '482193', '4826', 'pass-1'));
   });
 });
