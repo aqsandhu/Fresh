@@ -2,6 +2,7 @@
 // address (house number, location, door picture), items with re-weighing,
 // totals, timeline, rider tasks, assigning / tracking the rider. Mounted per
 // opening, so typed weights or a half-edited house number never carry over.
+import { StatusHistory } from './StatusHistory';
 import React, { useState } from 'react';
 import { asCaughtError, errorView } from '@/lib/caughtError';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -662,27 +663,7 @@ export const OrderDetailModal: React.FC<{
             </div>
           )}
 
-          {/* Status Timeline */}
-          <div>
-            <h4 className="text-sm font-medium text-gray-500 uppercase mb-3">Timeline</h4>
-            <div className="space-y-2 text-sm">
-              {[
-                { label: 'Placed', time: selectedOrder.placedAt },
-                { label: 'Confirmed', time: selectedOrder.confirmedAt },
-                { label: 'Preparing', time: selectedOrder.preparingAt },
-                { label: 'Ready', time: selectedOrder.readyAt },
-                { label: 'Out for Delivery', time: selectedOrder.outForDeliveryAt },
-                { label: 'Delivered', time: selectedOrder.deliveredAt },
-                { label: 'Cancelled', time: selectedOrder.cancelledAt },
-              ].filter(s => s.time).map(s => (
-                <div key={s.label} className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-primary-500"></span>
-                  <span className="font-medium w-36">{s.label}</span>
-                  <span className="text-gray-500">{formatDateTime(s.time!)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          <StatusHistory order={selectedOrder} />
 
           {/* Rider timeline — what the rider(s) did on this order */}
           {(selectedOrder.riderTasks?.length || 0) > 0 && (

@@ -1,5 +1,6 @@
 // Order list and order detail — moved from orders.controller.ts (W21: only the place changed, not the behaviour).
 
+import { hasOrderStatusHistory } from '../../../config/controlsSchema';
 import { Request, Response } from 'express';
 import { query } from '../../../config/database';
 import { asyncHandler } from '../../../middleware';
@@ -23,6 +24,7 @@ export const getAllOrders = asyncHandler(async (req: Request, res: Response) => 
     date_from,
     date_to,
     search,
+    goods_due,
   } = req.query;
   const { page: safePage, limit: safeLimit, offset } = parsePagination(page, limit);
 
@@ -71,6 +73,10 @@ export const getAllOrders = asyncHandler(async (req: Request, res: Response) => 
     params.push(date_to);
   }
 
+  if (goods_due === 'true' && (await hasOrderStatusHistory())) {
+    whereSql += ' AND o.goods_due_since IS NOT NULL AND o.goods_due_outcome IS NULL';
+  }
+
   if (search) {
     whereSql += ` AND (o.order_number ILIKE $${paramIndex} OR ${custName} ILIKE $${paramIndex} OR ${custPhone} ILIKE $${paramIndex})`;
     params.push(`%${search}%`);
@@ -95,6 +101,12 @@ export const getAllOrders = asyncHandler(async (req: Request, res: Response) => 
   const ocpCol = ocpReady ? 'o.ocp_id, o.phone_visible_to_ocp, ocp.name AS ocp_name,' : '';
   const ocpJoin = ocpReady ? 'LEFT JOIN order_collection_points ocp ON o.ocp_id = ocp.id' : '';
 
+  const goodsReady = await hasOrderStatusHistory();
+  const goodsDueSql = goodsReady ? '(o.goods_due_since IS NOT NULL AND o.goods_due_outcome IS NULL)' : 'FALSE';
+  const goodsDueRiderSql = goodsReady
+    ? '(SELECT gu.full_name FROM riders gr JOIN users gu ON gu.id = gr.user_id WHERE gr.id = o.goods_due_rider_id)'
+    : 'NULL::text';
+
   // Get orders
   const ordersSql = `
     SELECT
@@ -105,6 +117,7 @@ export const getAllOrders = asyncHandler(async (req: Request, res: Response) => 
       o.subtotal, o.discount_amount, o.delivery_charge, o.tax_amount, o.total_amount,
       o.payment_method, o.payment_status, o.paid_amount,
       o.placed_at, o.delivered_at, o.show_customer_phone,
+      ${goodsDueSql} AS goods_due, ${goodsDueRiderSql} AS goods_due_rider_name,
       o.address_id, o.delivery_address_snapshot,
       u.id as customer_id, ${custName} as customer_name, ${custPhone} as customer_phone,
       r.id as rider_id, ru.full_name as rider_name,
@@ -238,6 +251,19 @@ export const getOrderDetails = asyncHandler(async (req: Request, res: Response) 
     [id]
   );
   order.rider_tasks = tasksResult.rows;
+
+  // Who changed the status, when and why — every path (migration 81).
+  order.status_history = (await hasOrderStatusHistory())
+    ? (await query(
+        `SELECT h.id, h.from_status, h.to_status, h.actor_role, h.reason_code, h.reason, h.cash_with, h.goods_returned, h.created_at,
+                au.full_name AS actor_name, ap.full_name AS approved_by_name
+           FROM order_status_history h
+           LEFT JOIN users au ON au.id = h.actor_id
+           LEFT JOIN users ap ON ap.id = h.approved_by
+          WHERE h.order_id = $1 ORDER BY h.id`,
+        [id]
+      )).rows
+    : [];
 
   successResponse(res, order, 'Order details retrieved successfully');
 });

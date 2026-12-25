@@ -198,6 +198,7 @@ export const getBadgeCounts = asyncHandler(async (req: Request, res: Response) =
       restaurantRequests: 0,
       approvals: 0,
       riderCashHandIns: 0,
+      goodsDue: 0,
     }, 'Badge counts');
   }
   const scoped = !scope.unrestricted && !!scope.cityId;
@@ -250,6 +251,12 @@ export const getBadgeCounts = asyncHandler(async (req: Request, res: Response) =
     ? await safeCount(`SELECT COUNT(*)::int AS n FROM rider_cash_hand_ins h JOIN riders r ON r.id = h.rider_id WHERE h.status = 'waiting' AND r.deleted_at IS NULL${cityAnd('r.city_id')}`, cityParam)
     : 0;
 
+  // Cancelled on the road, goods not back in the shop yet (0 before migration 81).
+  const goodsDue = await safeCount(
+    `SELECT COUNT(*)::int AS n FROM orders WHERE deleted_at IS NULL AND goods_due_since IS NOT NULL AND goods_due_outcome IS NULL${cityAnd('city_id')}`,
+    cityParam
+  );
+
   successResponse(res, {
     orders,
     consumerOrders,
@@ -258,6 +265,7 @@ export const getBadgeCounts = asyncHandler(async (req: Request, res: Response) =
     restaurantRequests,
     approvals,
     riderCashHandIns,
+    goodsDue,
   }, 'Badge counts');
 });
 

@@ -111,6 +111,7 @@ router.put(
   validate(orderSchemas.assignRider),
   adminController.assignRider
 );
+router.post('/orders/:id/goods-due', validate(orderSchemas.goodsDue), adminController.closeOrderGoodsDue);
 router.post('/orders/:id/return-to-store', adminController.returnOrderToStore);
 router.patch('/orders/:id/assign-ocp', adminController.assignOrderToOcp);
 router.patch('/orders/:id/ocp-phone', adminController.setOcpPhoneVisibility);

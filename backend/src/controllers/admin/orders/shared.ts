@@ -51,7 +51,7 @@ export async function couponDiscountForNewSubtotal(
   return discount;
 }
 
-export function gradeMilestoneOnDelivery(order: { user_id?: string; city_id?: string | null }): void {
+export function gradeMilestoneOnDelivery(order: { user_id?: string | null; city_id?: string | null }): void {
   if (!order?.user_id) return;
   evaluateMilestone(order.user_id, order.city_id ?? null).catch(() => undefined);
 }

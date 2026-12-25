@@ -82,7 +82,9 @@ function resolveRequiredPermissions(
   body?: Record<string, unknown>
 ): string[] | null {
   const m = method.toUpperCase();
-  const p = path.split('?')[0];
+  // Express also accepts "/orders/x/status/" and "/orders/x/STATUS": both used
+  // to miss the exact checks below and fall through to a wider permission (A8).
+  const p = path.split('?')[0].toLowerCase().replace(/\/{2,}/g, '/').replace(/(.)\/+$/, '$1');
 
   // ── Any-admin routes (profile/session/token) ──────────────────────────
   if (p === '/me') return ANY_ADMIN;

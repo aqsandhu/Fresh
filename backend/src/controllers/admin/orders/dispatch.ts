@@ -8,6 +8,8 @@ import { successResponse, notFoundResponse, errorResponse } from '../../../utils
 import { emitOrderUpdate, emitOrderEventToAdmins } from '../../../config/socket';
 import logger from '../../../utils/logger';
 import { resolveCityScope, orderInScope } from '../../../utils/cityScope';
+import { setStatusContext } from '../../../utils/orderStatusContext';
+import { hasOrderStatusHistory } from '../../../config/controlsSchema';
 import { assignRiderToOrder } from '../../../utils/assignRiderToOrder';
 import { syncRiderAvailability } from '../../../utils/riderAvailability';
 import { notifyActiveRiderOfOrderChange } from '../../../utils/riderTaskEvents';
@@ -78,6 +80,9 @@ export const returnOrderToStore = asyncHandler(async (req: Request, res: Respons
           { http: 409 }
         );
       }
+      if (await hasOrderStatusHistory()) {
+        await setStatusContext(client, { actorId: req.user?.id, actorRole: 'office', reason: reason || 'Delivery failed, brought back to the shop', goodsReturned: true });
+      }
       const upd = await client.query(
         `UPDATE orders
             SET status = 'ready_for_pickup', rider_id = NULL, rider_delivery_charge = 0,
@@ -123,7 +128,7 @@ export const assignRider = asyncHandler(async (req: Request, res: Response) => {
   }
 
   try {
-    const { order, rider } = await assignRiderToOrder(id, rider_id, req.user?.id);
+    const { order, rider } = await assignRiderToOrder(id, rider_id, req.user?.id, { fromAnyStep: true });
     // No per-order pay is set for this rider (no slot rate, no urgent rate, no
     // earlier rate to fall back on): the delivery is recorded at Rs 0. Say so —
     // it used to happen silently and showed up only at settlement time.

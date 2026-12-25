@@ -7,6 +7,7 @@ import Joi, { ObjectSchema, ValidationError as JoiValidationError } from 'joi';
 import { ENABLED_PAYMENT_METHODS } from '../config/payments';
 import { ValidationError } from './errorHandler';
 import { isCodeEntryMode } from '../config/otpProvider';
+import { STATUS_REASONS } from '../utils/orderStatusReasons';
 import { isRealIsoDate } from '../utils/isoDate';
 
 /** A delivery date: YYYY-MM-DD that is a real calendar day ('2026-02-30' was a 500 — N2). */
@@ -528,6 +529,13 @@ export const addressSchemas = {
   }),
 };
 
+// Why / who of an office status change (reason codes: utils/orderStatusChange.ts).
+const statusChangeFields = {
+  rider_id: commonSchemas.uuid.optional().allow(null),
+  reason_code: Joi.string().valid(...Object.keys(STATUS_REASONS)).allow(null),
+  reason: Joi.string().max(500).allow('', null),
+};
+
 // Order validation schemas
 export const orderSchemas = {
   // GET /api/orders query — clamps page/limit (an unbounded limit was a
@@ -569,8 +577,13 @@ export const orderSchemas = {
       'pending', 'confirmed', 'preparing', 'ready_for_pickup',
       'out_for_delivery', 'delivered', 'cancelled'
     ).required(),
-    rider_id: commonSchemas.uuid.optional(),
-    reason: Joi.string().allow('').max(500),
+    ...statusChangeFields,
+    goods_returned: Joi.boolean().strict().allow(null),
+  }),
+
+  goodsDue: Joi.object({
+    outcome: Joi.string().valid('returned', 'missing').required(),
+    note: Joi.string().trim().max(300).allow('', null),
   }),
   
   assignRider: Joi.object({
@@ -784,7 +797,7 @@ export const adminSchemas = {
       'pending', 'confirmed', 'preparing', 'ready_for_pickup',
       'out_for_delivery', 'delivered', 'cancelled'
     ).required(),
-    reason: Joi.string().max(500).allow('', null),
+    ...statusChangeFields,
   }),
   
   updateOrderStatus: orderSchemas.updateStatus,

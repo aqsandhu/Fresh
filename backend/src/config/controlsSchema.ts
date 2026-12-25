@@ -41,3 +41,6 @@ export const hasOrderCashReceivedColumn = makeProbe(
     WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'cash_received_by'`,
   (rows) => rows.length > 0
 );
+
+/** order_status_history + orders.goods_due_* exist (migration 81). */
+export const hasOrderStatusHistory = tableExists('order_status_history');

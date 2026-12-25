@@ -167,7 +167,7 @@ export const updateAttaStatus = asyncHandler(async (req: Request, res: Response)
     params.push(rider_id);
   }
 
-  sql += `, updated_at = NOW() WHERE id = $${paramIndex} AND status = ANY($2::text[]) RETURNING *`;
+  sql += `, updated_at = NOW() WHERE id = $${paramIndex} AND status::text = ANY($2::text[]) RETURNING *`;
   params.push(id);
 
   const result = await query(sql, params);

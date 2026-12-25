@@ -1,5 +1,6 @@
 import { asCaughtError } from '@/lib/caughtError';
 import { api, unwrap } from './api';
+import { isQueued } from '@/lib/approvalQueue';
 import { markOrdersSeen } from '@/lib/seenOrders';
 import type { 
   Order, 
@@ -8,7 +9,23 @@ import type {
   ApiResponse 
 } from '@/types';
 
+/** A status change and what it needs (lib/orderStatus.ts moveNeeds). */
+export interface StatusChangeInput {
+  status: OrderStatus;
+  reasonCode?: string;
+  reason?: string;
+  riderId?: string;
+  goodsReturned?: boolean;
+}
+
+export interface BulkStatusResult {
+  updated: number;
+  skipped: { id: string; orderNumber: string | null; status: string | null; reason: string }[];
+  waiting: { id: string; orderNumber: string | null }[];
+}
+
 interface OrderFilters {
+  goodsDue?: boolean;
   page?: number;
   limit?: number;
   status?: string;
@@ -44,18 +61,16 @@ export const orderService = {
     }
   },
 
-  updateOrderStatus: async (id: string, status: OrderStatus, reason?: string): Promise<Order> => {
+  /** Any allowed move in one go; `warning` is something staff should know (e.g. goods still with the rider). */
+  updateOrderStatus: async (id: string, change: StatusChangeInput): Promise<{ order: Order; warning: string | null }> => {
     try {
-      const response = await api.put<ApiResponse<Order>>(`/admin/orders/${id}/status`, {
-        status,
-        reason,
-      });
+      const response = await api.put<ApiResponse<Order & { warning?: string | null }>>(`/admin/orders/${id}/status`, change);
       const order = unwrap(response);
       markOrdersSeen([id]);
-      return order;
+      return { order, warning: order?.warning ?? null };
     } catch (errorCaught: unknown) {
+      if (isQueued(errorCaught)) throw errorCaught;
       const error = asCaughtError(errorCaught);
-      console.error('Error updating order status:', error);
       throw new Error(error?.response?.data?.message || 'Failed to update order status');
     }
   },
@@ -160,16 +175,27 @@ export const orderService = {
     }
   },
 
-  markPaymentReceived: async (id: string): Promise<Order> => {
+  /** The office itself took the cash: delivered + paid, held by this admin. */
+  markPaymentReceived: async (id: string, why: Pick<StatusChangeInput, 'reasonCode' | 'reason'> = {}): Promise<Order> => {
     try {
-      const response = await api.put<ApiResponse<Order>>(`/admin/orders/${id}/payment-received`);
+      const response = await api.put<ApiResponse<Order>>(`/admin/orders/${id}/payment-received`, why);
       const order = unwrap(response);
       markOrdersSeen([id]);
       return order;
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
-      console.error('Error marking payment received:', error);
       throw new Error(error?.response?.data?.message || 'Failed to mark payment received');
+    }
+  },
+
+  /** Goods of an order cancelled on the road: back in the shop, or never came back. */
+  closeGoodsDue: async (id: string, outcome: 'returned' | 'missing', note?: string): Promise<void> => {
+    try {
+      await api.post<ApiResponse<unknown>>(`/admin/orders/${id}/goods-due`, { outcome, note });
+    } catch (errorCaught: unknown) {
+      if (isQueued(errorCaught)) throw errorCaught;
+      const error = asCaughtError(errorCaught);
+      throw new Error(error?.response?.data?.message || 'Could not be saved');
     }
   },
 
@@ -189,22 +215,15 @@ export const orderService = {
     }
   },
 
-  bulkUpdateOrderStatus: async (
-    orderIds: string[],
-    status: OrderStatus,
-    reason?: string
-  ): Promise<{ updated: number; orders: Order[] }> => {
+  /** The same change on many orders; what could not change comes back with its reason. */
+  bulkUpdateOrderStatus: async (orderIds: string[], change: StatusChangeInput): Promise<BulkStatusResult> => {
     try {
-      const response = await api.put<ApiResponse<{ updated: number; orders: Order[] }>>(
-        '/admin/orders/bulk-status',
-        { orderIds, status, reason }
-      );
+      const response = await api.put<ApiResponse<BulkStatusResult>>('/admin/orders/bulk-status', { orderIds, ...change });
       const result = unwrap(response);
       markOrdersSeen(orderIds);
-      return result;
+      return { updated: result.updated, skipped: result.skipped ?? [], waiting: result.waiting ?? [] };
     } catch (errorCaught: unknown) {
       const error = asCaughtError(errorCaught);
-      console.error('Error bulk updating order status:', error);
       throw new Error(error?.response?.data?.message || 'Failed to update orders');
     }
   },

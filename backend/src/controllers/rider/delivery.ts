@@ -6,6 +6,8 @@ import { query, withTransaction } from '../../config/database';
 import { asyncHandler } from '../../middleware';
 import { successResponse, notFoundResponse, errorResponse } from '../../utils/response';
 import { isValidOrderTransition } from '../../utils/orderStatus';
+import { setStatusContext } from '../../utils/orderStatusContext';
+import { hasOrderStatusHistory } from '../../config/controlsSchema';
 import { deductOcpStockOnDelivery } from '../../utils/ocpStock';
 import { commitOrderSaleOnDelivery } from '../../utils/systemStock';
 import { emitOrderUpdate, emitToUser, emitRiderEventToAdmins } from '../../config/socket';
@@ -78,6 +80,7 @@ export const confirmPickup = asyncHandler(async (req: Request, res: Response) =>
           if (!isValidOrderTransition(order.status, 'out_for_delivery')) {
             throw httpError(`Order is ${order.status} and cannot be picked up`, 409);
           }
+          if (await hasOrderStatusHistory()) await setStatusContext(client, { actorId: req.user!.id, actorRole: 'rider' });
           await client.query(
             `UPDATE orders
              SET status = 'out_for_delivery',
@@ -261,6 +264,7 @@ export const confirmDelivery = asyncHandler(async (req: Request, res: Response) 
           if (!isValidOrderTransition(order.status, 'delivered')) {
             throw httpError(`Order is ${order.status} and cannot be delivered`, 409);
           }
+          if (await hasOrderStatusHistory()) await setStatusContext(client, { actorId: req.user!.id, actorRole: 'rider' });
           await client.query(
             `UPDATE orders
              SET status = 'delivered', delivered_at = COALESCE(delivered_at, NOW()),

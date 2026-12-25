@@ -71,6 +71,9 @@ class AuthService {
   async updateDutyStatus(onDuty: boolean, reason?: OffDutyReason): Promise<void> {
     const response = await apiService.put<ApiResponse<void>>('/rider/status', {
       status: onDuty ? 'available' : 'offline',
+      // This version sends a position every 2 minutes on duty, so the server
+      // may take a long silence as "cannot be followed".
+      ...(onDuty ? { heartbeat: true } : {}),
       ...(reason ? { reason } : {}),
     });
     if (!response?.success) {

@@ -178,6 +178,24 @@ export interface Order {
   addressLongitude?: number;
   addressDoorPictureUrl?: string;
   items?: OrderItem[];
+  /** Cancelled on the road; the rider has not brought the goods back yet. */
+  goodsDue?: boolean;
+  goodsDueRiderName?: string | null;
+  /** Every status change (detail view). */
+  statusHistory?: OrderStatusChange[];
+}
+
+export interface OrderStatusChange {
+  id: string | number;
+  fromStatus: string | null;
+  toStatus: string;
+  actorRole: string | null;
+  actorName: string | null;
+  approvedByName: string | null;
+  reason: string | null;
+  cashWith: string | null;
+  goodsReturned: boolean | null;
+  createdAt: string;
 }
 
 export interface OrderItem {

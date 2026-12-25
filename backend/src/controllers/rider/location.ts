@@ -5,6 +5,7 @@ import { Request, Response } from 'express';
 import { query } from '../../config/database';
 import { asyncHandler } from '../../middleware';
 import { successResponse, notFoundResponse, errorResponse } from '../../utils/response';
+import { hasOrderStatusHistory } from '../../config/controlsSchema';
 import { hasRestaurantDeliveryColumns } from '../../config/restaurantSchema';
 import { emitRiderEventToAdmins, emitRiderLocationUpdate } from '../../config/socket';
 import { resolveDutyStatus } from '../../utils/riderAvailability';
@@ -173,6 +174,12 @@ export const updateStatus = asyncHandler(async (req: Request, res: Response) => 
      RETURNING id, status, location_updated_at`,
     [finalStatus, riderId]
   );
+  // From here on the phone sends a position every 2 minutes (utils/riderSilence.ts).
+  if (await hasOrderStatusHistory()) {
+    await query(`UPDATE riders SET location_heartbeat_since = CASE WHEN $2::boolean THEN NOW() END WHERE id = $1`, [
+      riderId, status === 'available' && req.body.heartbeat === true,
+    ]);
+  }
 
   emitRiderEventToAdmins(riderId, 'rider:status', { riderId, status: finalStatus, activeTasks, reason });
   if (reason) {

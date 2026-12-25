@@ -18,7 +18,7 @@
 import { asCaughtError } from './caughtError';
 import { query, type DbRow } from '../config/database';
 import { emitToSuperAdmins } from '../config/socket';
-import { hasStockCounts, hasOrderCashReceivedColumn } from '../config/controlsSchema';
+import { hasStockCounts, hasOrderStatusHistory, hasOrderCashReceivedColumn } from '../config/controlsSchema';
 import logger from './logger';
 import { ensureReconciliationTables } from '../config/reconciliationSchema';
 import { hasCatalogV2Columns } from '../config/catalogV2Schema';
@@ -257,6 +257,21 @@ export async function runReconciliation(opts: { createdBy?: string | null } = {}
     } catch { /* ignore */ }
   }
 
+  // Orders cancelled on the road whose goods are still not back after a day.
+  const goodsNotBack: Record<string, unknown>[] = [];
+  if (await hasOrderStatusHistory()) {
+    const g = await query(
+      `SELECT o.order_number, o.total_amount, o.goods_due_since, u.full_name AS rider
+         FROM orders o LEFT JOIN riders r ON r.id = o.goods_due_rider_id LEFT JOIN users u ON u.id = r.user_id
+        WHERE o.deleted_at IS NULL AND o.goods_due_outcome IS NULL AND o.goods_due_since < NOW() - INTERVAL '24 hours'
+        ORDER BY o.goods_due_since`
+    );
+    for (const r of g.rows) {
+      const a = { type: 'goods_not_back', order_number: r.order_number, rider: r.rider, value: parseFloat(r.total_amount) || 0, since: r.goods_due_since };
+      goodsNotBack.push(a); anomalies.push(a);
+    }
+  }
+
   // Cash each admin took in since the last run (rider hand-overs, OCP
   // settlements, office "Payment received"). The owner compares this with
   // what actually reached him — no other report shows who holds cash.
@@ -411,6 +426,7 @@ export async function runReconciliation(opts: { createdBy?: string | null } = {}
     stock_counts: stockCounts,
     cash_by_admin: cashByAdmin,
     rider_cash: riderCash,
+    goods_not_back: goodsNotBack,
     ocp,
     integrity,
   };
