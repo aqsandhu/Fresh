@@ -40,7 +40,7 @@ router.post(
 router.post(
   '/forgot-password/request',
   otpRateLimiter,
-  validate(authSchemas.riderForgotRequest),
+  validate(authSchemas.riderForgotStart),
   authController.riderForgotPasswordRequest
 );
 router.post(

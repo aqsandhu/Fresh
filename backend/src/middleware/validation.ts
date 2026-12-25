@@ -7,7 +7,7 @@ import Joi, { ObjectSchema, ValidationError as JoiValidationError } from 'joi';
 import { ENABLED_PAYMENT_METHODS } from '../config/payments';
 import { ValidationError } from './errorHandler';
 import { isCodeEntryMode } from '../config/otpProvider';
-import { STATUS_REASONS } from '../utils/orderStatusReasons';
+import { goodsDueSchema, riderSyncIssueSchema, statusChangeFields } from './orderStatusSchemas';
 import { isRealIsoDate } from '../utils/isoDate';
 
 /** A delivery date: YYYY-MM-DD that is a real calendar day ('2026-02-30' was a 500 — N2). */
@@ -223,9 +223,6 @@ export const authSchemas = {
   riderForgotStart: Joi.object({
     phone: commonSchemas.phone.required(),
     channel: Joi.string().valid('whatsapp', 'sms'),
-  }),
-  riderForgotRequest: Joi.object({
-    phone: commonSchemas.phone.required(),
   }),
   riderForgotReset: Joi.object({
     phone: commonSchemas.phone.required(),
@@ -532,13 +529,6 @@ export const addressSchemas = {
   }),
 };
 
-// Why / who of an office status change (reason codes: utils/orderStatusChange.ts).
-const statusChangeFields = {
-  rider_id: commonSchemas.uuid.optional().allow(null),
-  reason_code: Joi.string().valid(...Object.keys(STATUS_REASONS)).allow(null),
-  reason: Joi.string().max(500).allow('', null),
-};
-
 // Order validation schemas
 export const orderSchemas = {
   // GET /api/orders query — clamps page/limit (an unbounded limit was a
@@ -584,10 +574,7 @@ export const orderSchemas = {
     goods_returned: Joi.boolean().strict().allow(null),
   }),
 
-  goodsDue: Joi.object({
-    outcome: Joi.string().valid('returned', 'missing').required(),
-    note: Joi.string().trim().max(300).allow('', null),
-  }),
+  goodsDue: goodsDueSchema,
   
   assignRider: Joi.object({
     rider_id: commonSchemas.uuid.required(),
@@ -631,15 +618,7 @@ export const riderSchemas = {
     order_id: commonSchemas.uuid.required(),
   }),
 
-  syncIssue: Joi.object({
-    entry_id: Joi.string().min(1).max(100).required(),
-    action: Joi.string().valid('pickup', 'deliver', 'fail', 'proof').required(),
-    task_id: Joi.string().max(64).allow('', null),
-    reference: Joi.string().max(60).allow('', null),
-    reason: Joi.string().trim().min(1).max(500).required(),
-    saved_at: Joi.date().iso().allow(null),
-    cash_amount: Joi.number().min(0).max(10_000_000).allow(null),
-  }),
+  syncIssue: riderSyncIssueSchema,
 };
 
 // Shareholder portal validation schemas
