@@ -3,27 +3,29 @@
  * calls only — WHEN tracking runs is decided by store/dutyStore.ts.
  *
  * Two pipelines, deliberately separate:
- *   • Foreground watcher → callback (dutyStore emits over the socket).
+ *   • Foreground watcher → callback (dutyStore sends it over the socket).
  *   • Background task    → REST `PUT /rider/location` (survives app kill).
+ * Both ask the phone for positions even while standing still and send one only
+ * when it is worth sending (`worthSending`): moved, or two minutes are over.
  */
-import { Alert } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import authService from './auth.service';
 import { t } from '../i18n';
+import { haversineMeters } from '../utils/helpers';
 import {
   LOCATION_TASK_NAME,
   MAX_ACCURACY_FOR_TRACKING,
   MAX_ACCURACY_FOR_PIN,
   GPS_LOCK_TIMEOUT_MS,
-  FOREGROUND_TRACK_INTERVAL_MS,
-  FOREGROUND_TRACK_DISTANCE_M,
-  BACKGROUND_TRACK_INTERVAL_MS,
-  BACKGROUND_TRACK_DISTANCE_M,
+  TRACK_INTERVAL_MS,
+  SEND_AFTER_DISTANCE_M,
+  HEARTBEAT_MS,
   STORAGE_KEYS,
 } from '../utils/constants';
-import type { LocationFix } from '../types';
+import type { LocationFix, LocationNeed, LocationReadiness } from '../types';
 
 export { MAX_ACCURACY_FOR_PIN, MAX_ACCURACY_FOR_TRACKING };
 
@@ -34,33 +36,67 @@ const toFix = (loc: Location.LocationObject): LocationFix => ({
   timestamp: loc.timestamp,
 });
 
+// ── What was sent last (shared by both pipelines) ───────────────────────────
+
+interface TrackingHandlers {
+  /** The office has a new position from this phone. */
+  onSent: () => void;
+  /** The phone reported a location error: look at its settings. */
+  onProblem: () => void;
+}
+let handlers: TrackingHandlers = { onSent: () => undefined, onProblem: () => undefined };
+/** Set by dutyStore, which this file cannot import (it imports this one). */
+export const setTrackingHandlers = (next: TrackingHandlers): void => {
+  handlers = next;
+};
+
+let lastSent: { fix: LocationFix; at: number } | null = null;
+
+export const markSent = (fix: LocationFix): void => {
+  lastSent = { fix, at: Date.now() };
+  handlers.onSent();
+};
+export const forgetSent = (): void => {
+  lastSent = null;
+};
+/** Good enough, and either he moved or the last one is two minutes old. */
+export const worthSending = (fix: LocationFix): boolean => {
+  if ((fix.accuracy ?? 9999) > MAX_ACCURACY_FOR_TRACKING) return false;
+  // A few seconds early is fine: positions come every 10 s, not to the second.
+  if (!lastSent || Date.now() - lastSent.at >= HEARTBEAT_MS - TRACK_INTERVAL_MS) return true;
+  return haversineMeters(lastSent.fix, fix) >= SEND_AFTER_DISTANCE_M;
+};
+
 // ── Background task (module scope: must be defined at import time) ──────────
+
 TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
   if (error) {
     console.error('[Location] background task error:', error);
+    handlers.onProblem();
     return;
   }
   const locations = (data as { locations?: Location.LocationObject[] } | undefined)?.locations;
   if (!locations?.length) return;
-  const best = locations.reduce((a, b) =>
-    (a.coords.accuracy ?? 9999) <= (b.coords.accuracy ?? 9999) ? a : b
-  );
-  if ((best.coords.accuracy ?? 9999) > MAX_ACCURACY_FOR_TRACKING) return;
+  const best = toFix(locations.reduce((a, b) => ((a.coords.accuracy ?? 9999) <= (b.coords.accuracy ?? 9999) ? a : b)));
+  if (!worthSending(best)) return;
   try {
-    await authService.updateLocation(best.coords.latitude, best.coords.longitude, best.coords.accuracy ?? undefined);
+    await authService.updateLocation(best.latitude, best.longitude, best.accuracy);
+    markSent(best);
   } catch (err) {
     console.error('[Location] background update failed:', err);
   }
 });
 
-// ── Permissions ─────────────────────────────────────────────────────────────
+// ── What live tracking needs ────────────────────────────────────────────────
+
+const LOCATION_NEEDS: readonly LocationNeed[] = ['gps', 'always', 'precise'];
 
 export const hasForegroundPermission = async (): Promise<boolean> => {
   const { status } = await Location.getForegroundPermissionsAsync();
   return status === 'granted';
 };
 
-export const hasBackgroundPermission = async (): Promise<boolean> => {
+const hasBackgroundPermission = async (): Promise<boolean> => {
   try {
     const { status } = await Location.getBackgroundPermissionsAsync();
     return status === 'granted';
@@ -70,12 +106,40 @@ export const hasBackgroundPermission = async (): Promise<boolean> => {
 };
 
 /**
- * Google Play "prominent disclosure": our own dialog BEFORE the system
- * permission prompts. Shown once (until accepted); skipped when permission is
- * already granted.
+ * The three things live tracking needs. Null = the phone gave no answer; that
+ * is not "switched off", so callers keep what they knew.
+ *
+ * iOS: expo-location does not tell whether "Precise Location" is on, so there
+ * it counts as on.
+ */
+export const readLocationReadiness = async (): Promise<LocationReadiness | null> => {
+  try {
+    const [gps, fg, always] = await Promise.all([
+      Location.hasServicesEnabledAsync(),
+      Location.getForegroundPermissionsAsync(),
+      hasBackgroundPermission(),
+    ]);
+    const allowed = fg.status === 'granted';
+    const has: Record<LocationNeed, boolean> = {
+      gps,
+      always: allowed && always,
+      precise: allowed && (fg.android ? fg.android.accuracy === 'fine' : true),
+    };
+    const missing = LOCATION_NEEDS.filter((need) => !has[need]);
+    return { ...has, allowed, missing, ready: missing.length === 0 };
+  } catch (error) {
+    console.warn('[Location] settings could not be read:', error);
+    return null;
+  }
+};
+
+// ── Asking for it ───────────────────────────────────────────────────────────
+
+/**
+ * Google Play "prominent disclosure": our own dialog BEFORE any system
+ * location prompt, until the rider has agreed to it once. "Decline" = no prompt.
  */
 export const showLocationDisclosure = async (): Promise<boolean> => {
-  if (await hasForegroundPermission()) return true;
   try {
     if ((await AsyncStorage.getItem(STORAGE_KEYS.LOCATION_DISCLOSURE)) === 'yes') return true;
   } catch {
@@ -104,22 +168,43 @@ export const showLocationDisclosure = async (): Promise<boolean> => {
   });
 };
 
-export type PermissionOutcome = 'granted' | 'foreground_only' | 'denied';
-
-/** Disclosure → foreground → (best-effort) background. */
-export const requestLocationPermissions = async (): Promise<PermissionOutcome> => {
-  const disclosed = await showLocationDisclosure();
-  if (!disclosed) return 'denied';
-
+/** Location while the app is open — all that pinning a door needs. */
+export const requestForegroundLocation = async (): Promise<boolean> => {
+  if (await hasForegroundPermission()) return true;
+  if (!(await showLocationDisclosure())) return false;
   const { status } = await Location.requestForegroundPermissionsAsync();
-  if (status !== 'granted') return 'denied';
+  return status === 'granted';
+};
 
-  try {
-    const bg = await Location.requestBackgroundPermissionsAsync();
-    return bg.status === 'granted' ? 'granted' : 'foreground_only';
-  } catch {
-    return 'foreground_only';
+const openPhoneLocationSwitch = async (): Promise<void> => {
+  if (Platform.OS === 'android') await Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS');
+  else await Linking.openSettings();
+};
+
+/**
+ * One step towards one missing requirement, only ever after the rider pressed
+ * its button. `again`: he was here before and it is still missing — Android
+ * shows a refused prompt no second time, so open the settings page instead.
+ */
+export const takeLocationStep = async (need: LocationNeed, again: boolean): Promise<void> => {
+  if (need === 'gps') {
+    if (again || Platform.OS !== 'android') return openPhoneLocationSwitch();
+    // The phone's own "Turn on location?" dialog; it throws when he says no.
+    return Location.enableNetworkProviderAsync().catch(() => undefined);
   }
+  if (!(await showLocationDisclosure())) return;
+  if (again) return Linking.openSettings();
+  const fg = await Location.getForegroundPermissionsAsync();
+  if (fg.status !== 'granted' || need === 'precise') {
+    // "While using" first, "all the time" as its own step (Android's rule).
+    if (fg.canAskAgain === false) return Linking.openSettings();
+    await Location.requestForegroundPermissionsAsync();
+    return;
+  }
+  const bg = await Location.getBackgroundPermissionsAsync();
+  if (bg.canAskAgain === false) return Linking.openSettings();
+  // Android 11+: this opens the settings page with "Allow all the time".
+  await Location.requestBackgroundPermissionsAsync();
 };
 
 // ── Background pipeline ─────────────────────────────────────────────────────
@@ -135,22 +220,29 @@ export const isBackgroundTrackingRunning = async (): Promise<boolean> => {
 export const startBackgroundTracking = async (): Promise<boolean> => {
   if (!(await hasBackgroundPermission())) return false;
   if (!TaskManager.isTaskDefined(LOCATION_TASK_NAME)) return false;
-  if (await isBackgroundTrackingRunning()) return true;
-  await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
+  const options: Location.LocationTaskOptions = {
     accuracy: Location.Accuracy.BestForNavigation,
-    timeInterval: BACKGROUND_TRACK_INTERVAL_MS,
-    distanceInterval: BACKGROUND_TRACK_DISTANCE_M,
+    timeInterval: TRACK_INTERVAL_MS,
+    distanceInterval: 0,
     pausesUpdatesAutomatically: false,
     showsBackgroundLocationIndicator: true,
     foregroundService: {
       notificationTitle: 'Fresh Bazar Rider',
-      notificationBody: 'On duty — sharing location for deliveries',
+      notificationBody: t('duty.serviceNotice'),
       notificationColor: '#10B981',
       killServiceOnDestroy: false,
     },
-    mayShowUserSettingsDialog: true,
-  });
-  return true;
+  };
+  try {
+    // Also when it runs already: a service left over from an older app version
+    // would keep its old settings (silent while the rider stands still).
+    await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, options);
+    return true;
+  } catch (error) {
+    // Android starts it only while the app is on screen; one that runs goes on.
+    if (await isBackgroundTrackingRunning()) return true;
+    throw error;
+  }
 };
 
 export const stopBackgroundTracking = async (): Promise<void> => {
@@ -167,23 +259,14 @@ export const stopBackgroundTracking = async (): Promise<void> => {
 
 let foregroundSub: Location.LocationSubscription | null = null;
 
-export const startForegroundWatch = async (
-  onFix: (fix: LocationFix) => void,
-  onRawFix?: (fix: LocationFix) => void
-): Promise<boolean> => {
+/** Every position the phone gives, good or poor, moving or not. */
+export const startForegroundWatch = async (onFix: (fix: LocationFix) => void): Promise<boolean> => {
   if (!(await hasForegroundPermission())) return false;
   stopForegroundWatch();
   foregroundSub = await Location.watchPositionAsync(
-    {
-      accuracy: Location.Accuracy.High,
-      timeInterval: FOREGROUND_TRACK_INTERVAL_MS,
-      distanceInterval: FOREGROUND_TRACK_DISTANCE_M,
-    },
-    (loc) => {
-      const fix = toFix(loc);
-      onRawFix?.(fix);
-      if ((fix.accuracy ?? 9999) <= MAX_ACCURACY_FOR_TRACKING) onFix(fix);
-    }
+    { accuracy: Location.Accuracy.High, timeInterval: TRACK_INTERVAL_MS, distanceInterval: 0 },
+    (loc) => onFix(toFix(loc)),
+    () => handlers.onProblem()
   );
   return true;
 };

@@ -226,6 +226,19 @@ export interface LocationFix extends GeoPoint {
   timestamp?: number;
 }
 
+/** What live tracking needs: location switched on, allowed all the time, precise. */
+export type LocationNeed = 'gps' | 'always' | 'precise';
+
+/** Why duty ended by itself — the office sees it (backend: controllers/rider/location.ts). */
+export type OffDutyReason = 'location_off' | 'location_not_always' | 'location_not_precise';
+
+export interface LocationReadiness extends Record<LocationNeed, boolean> {
+  /** Any location permission at all (at least "while using the app"). */
+  allowed: boolean;
+  missing: LocationNeed[];
+  ready: boolean;
+}
+
 export interface DailyStats {
   date: string;
   totalDeliveries: number;
@@ -359,4 +372,5 @@ export type RootStackParamList = {
   Settings: undefined;
   Help: undefined;
   Reviews: undefined;
+  LocationSetup: undefined;
 };

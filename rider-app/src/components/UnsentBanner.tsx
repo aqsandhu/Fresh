@@ -117,7 +117,7 @@ export const UnsentChip: React.FC<{ taskId: string }> = ({ taskId }) => {
   return (
     <View style={styles.row} testID="unsent-chip">
       <MaterialCommunityIcons name={refused ? 'alert-circle-outline' : 'cellphone-arrow-down'} size={14} color={color} />
-      <Text style={[styles.small, { color }]}>
+      <Text style={[styles.small, styles.shrink, { color }]}>
         {t(refused ? 'unsent.refusedShort' : 'unsent.taskTitle')}
       </Text>
     </View>
@@ -126,6 +126,7 @@ export const UnsentChip: React.FC<{ taskId: string }> = ({ taskId }) => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  shrink: { flexShrink: 1 },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   box: { borderWidth: 1, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.md, gap: spacing.xs },
   warning: { backgroundColor: toneColors.warning.bg, borderColor: `${toneColors.warning.fg}33` },

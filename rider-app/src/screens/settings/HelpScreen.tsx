@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useT, TranslationKey } from '../../i18n';
 import { ScreenHeader, Card } from '../../components/ui';
 import { colors, radius, spacing, typography } from '../../theme';
@@ -17,10 +18,11 @@ const STEPS: { icon: keyof typeof MaterialCommunityIcons.glyphMap; title: Transl
 const HelpScreen: React.FC = () => {
   const { t } = useT();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   return (
     <View style={styles.container}>
       <ScreenHeader title={t('help.title')} onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl }]} showsVerticalScrollIndicator={false}>
         {STEPS.map((step) => (
           <Card key={step.title} style={styles.card}>
             <View style={styles.row}>

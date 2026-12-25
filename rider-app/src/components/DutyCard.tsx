@@ -1,142 +1,96 @@
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import Animated, { useSharedValue, useAnimatedStyle, withSpring, interpolateColor } from 'react-native-reanimated';
 import { colors, radius, spacing, typography, shadow } from '../theme';
+import { useDutyStore } from '../store/dutyStore';
+import { useTaskStore } from '../store/taskStore';
+import { useDutySwitch } from '../hooks/useDutySwitch';
+import { navigateToLocationSetup } from '../navigation/navigationUtils';
 import { useT } from '../i18n';
-import type { LocationFix } from '../types';
+import Button from './Button';
+import LocationChecklist from './LocationChecklist';
 
-interface DutyCardProps {
-  isOnDuty: boolean;
-  isSwitching: boolean;
-  isTracking: boolean;
-  lastFix: LocationFix | null;
-  lastSentAt: number | null;
-  onToggle: () => void;
-}
-
-const TRACK_WIDTH = 116;
-const THUMB = 48;
-
-const relative = (ts: number | null, t: ReturnType<typeof useT>['t']): string => {
-  if (!ts) return t('common.never');
-  const s = Math.floor((Date.now() - ts) / 1000);
-  if (s < 60) return t('common.justNow');
-  const m = Math.floor(s / 60);
+const relative = (ts: number, t: ReturnType<typeof useT>['t']): string => {
+  const m = Math.floor((Date.now() - ts) / 60_000);
+  if (m < 1) return t('common.justNow');
   if (m < 60) return t('common.minutesAgo', { count: m });
   return t('common.hoursAgo', { count: Math.floor(m / 60) });
 };
 
-/** The hero control on Home: on/off duty switch with live GPS status. */
-const DutyCard: React.FC<DutyCardProps> = ({ isOnDuty, isSwitching, isTracking, lastFix, lastSentAt, onToggle }) => {
+/**
+ * The main control on Home: on or off duty, whether the office sees a position,
+ * and one full-width button. While location is not fully on, the button leads
+ * there instead of offering duty.
+ */
+const DutyCard: React.FC = () => {
   const { t } = useT();
-  const progress = useSharedValue(isOnDuty ? 1 : 0);
+  const { isOnDuty, isSwitching, isTracking, location, stoppedByLocation, lastFix, lastSentAt } = useDutyStore();
+  const { goOn, goOff } = useDutySwitch();
+  const [, redraw] = useState(0);
+  const locked = location?.ready === false;
+  const carrying = useTaskStore((s) => s.activeTasks.some((task) => task.status === 'in_progress'));
 
+  // "2 min ago" must not stand still.
   useEffect(() => {
-    progress.value = withSpring(isOnDuty ? 1 : 0, { stiffness: 420, damping: 32 });
-  }, [isOnDuty, progress]);
+    if (!isOnDuty) return;
+    const timer = setInterval(() => redraw((n) => n + 1), 30_000);
+    return () => clearInterval(timer);
+  }, [isOnDuty]);
 
-  const trackStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(progress.value, [0, 1], [colors.gray300, colors.primary]),
-  }));
-  const thumbStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: progress.value * (TRACK_WIDTH - THUMB - 8) }],
-  }));
+  const hint = locked
+    ? t(stoppedByLocation ? 'location.stoppedBody' : 'location.cardHint')
+    : t(stoppedByLocation ? 'location.readyBody' : 'duty.offHint');
 
-  const gpsLabel = !isOnDuty
-    ? t('duty.gpsOff')
-    : !isTracking
-      ? t('duty.gpsWaiting')
-      : lastFix?.accuracy
-        ? `${t('duty.gpsActive')} · ${t('duty.accuracy', { meters: Math.round(lastFix.accuracy) })}`
-        : t('duty.gpsActive');
+  const gps = !isTracking || !lastFix
+    ? t('duty.gpsWaiting')
+    : [
+        t('duty.gpsActive'),
+        lastFix.accuracy ? t('duty.accuracy', { meters: Math.round(lastFix.accuracy) }) : null,
+        lastSentAt ? t('duty.lastUpdate', { when: relative(lastSentAt, t) }) : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
 
   return (
-    <View style={[styles.card, isOnDuty ? styles.cardOn : styles.cardOff]}>
+    <View style={[styles.card, isOnDuty ? styles.cardOn : locked ? styles.cardLocked : styles.cardOff]}>
       <View style={styles.row}>
-        <View style={styles.textCol}>
-          <Text style={[styles.status, { color: isOnDuty ? colors.primaryDark : colors.gray700 }]}>
-            {isSwitching ? t('duty.switching') : isOnDuty ? t('duty.on') : t('duty.off')}
-          </Text>
-          <Text style={styles.hint}>{isOnDuty ? t('duty.onHint') : t('duty.offHint')}</Text>
+        <View style={[styles.icon, { backgroundColor: isOnDuty ? colors.primary : locked ? colors.danger : colors.gray500 }]}>
+          <MaterialCommunityIcons name={isOnDuty ? 'motorbike' : locked ? 'map-marker-off-outline' : 'power-standby'} size={24} color={colors.white} />
         </View>
-        <TouchableOpacity
-          onPress={onToggle}
-          disabled={isSwitching}
-          activeOpacity={0.9}
-          accessibilityRole="switch"
-          accessibilityState={{ checked: isOnDuty, busy: isSwitching }}
-          accessibilityLabel={isOnDuty ? t('duty.goOff') : t('duty.goOn')}
-          testID="duty-toggle"
-        >
-          <Animated.View style={[styles.track, trackStyle]}>
-            <Animated.View style={[styles.thumb, thumbStyle]}>
-              {isSwitching ? (
-                <ActivityIndicator size="small" color={isOnDuty ? colors.primary : colors.gray600} />
-              ) : (
-                <MaterialCommunityIcons name={isOnDuty ? 'power' : 'power-standby'} size={24} color={isOnDuty ? colors.primary : colors.gray600} />
-              )}
-            </Animated.View>
-          </Animated.View>
-        </TouchableOpacity>
+        <View style={styles.flex}>
+          <Text style={[styles.status, isOnDuty && { color: colors.primaryDarker }]}>{isOnDuty ? t('duty.on') : t('duty.off')}</Text>
+          <Text style={isOnDuty ? styles.gps : styles.hint}>{isOnDuty ? gps : hint}</Text>
+        </View>
       </View>
+      {locked ? <LocationChecklist location={location} /> : null}
+      {locked && carrying ? <Text style={styles.carrying}>{t('location.inHand')}</Text> : null}
 
-      <View style={styles.gpsRow}>
-        <View style={[styles.dot, { backgroundColor: isOnDuty && isTracking ? colors.success : colors.gray400 }]} />
-        <Text style={styles.gpsText} numberOfLines={1}>
-          {gpsLabel}
-        </Text>
-        {isOnDuty ? (
-          <Text style={styles.gpsMeta} numberOfLines={1}>
-            {t('duty.lastUpdate', { when: relative(lastSentAt, t) })}
-          </Text>
-        ) : null}
-      </View>
+      <Button
+        title={isSwitching ? t('duty.switching') : locked ? t('location.open') : isOnDuty ? t('duty.goOff') : t('duty.goOn')}
+        icon={locked ? 'map-marker-check-outline' : 'power'}
+        size="large"
+        variant={isOnDuty ? 'outline' : 'primary'}
+        fullWidth
+        loading={isSwitching}
+        onPress={() => (locked ? void navigateToLocationSetup() : isOnDuty ? goOff() : void goOn())}
+        testID="duty-toggle"
+      />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  card: {
-    marginHorizontal: spacing.lg,
-    padding: spacing.lg,
-    borderRadius: radius.xl,
-    borderWidth: 1.5,
-    ...shadow.card,
-  },
+  card: { padding: spacing.lg, borderRadius: radius.xl, borderWidth: 1.5, gap: spacing.md, ...shadow.card },
   cardOn: { backgroundColor: colors.primaryTint, borderColor: colors.primarySoft },
   cardOff: { backgroundColor: colors.surface, borderColor: colors.border },
-  row: { flexDirection: 'row', alignItems: 'center' },
-  textCol: { flex: 1, marginRight: spacing.md },
-  status: { fontSize: typography.size.xxl, fontWeight: typography.weight.heavy, letterSpacing: 0.5 },
-  hint: { fontSize: typography.size.sm, color: colors.textSecondary, marginTop: 4, lineHeight: typography.size.sm * 1.4 },
-  track: {
-    width: TRACK_WIDTH,
-    height: THUMB + 8,
-    borderRadius: (THUMB + 8) / 2,
-    padding: 4,
-    justifyContent: 'center',
-  },
-  thumb: {
-    width: THUMB,
-    height: THUMB,
-    borderRadius: THUMB / 2,
-    backgroundColor: colors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadow.raised,
-  },
-  gpsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: spacing.lg,
-    paddingTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-  },
-  dot: { width: 10, height: 10, borderRadius: 5, marginRight: spacing.sm },
-  gpsText: { flex: 1, fontSize: typography.size.sm, fontWeight: typography.weight.semibold, color: colors.textSecondary },
-  gpsMeta: { fontSize: typography.size.xs, color: colors.textMuted, marginLeft: spacing.sm },
+  cardLocked: { backgroundColor: colors.surface, borderColor: `${colors.danger}55` },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
+  icon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  flex: { flex: 1 },
+  status: { fontSize: typography.size.xxl, fontWeight: typography.weight.heavy, color: colors.gray700 },
+  hint: { fontSize: typography.size.sm, color: colors.textSecondary, lineHeight: typography.size.sm * typography.lineHeight.relaxed, marginTop: spacing.xs },
+  carrying: { fontSize: typography.size.sm, color: colors.text, lineHeight: typography.size.sm * typography.lineHeight.relaxed, backgroundColor: colors.warningSoft, borderRadius: radius.md, padding: spacing.md },
+  gps: { marginTop: spacing.xs, fontSize: typography.size.sm, fontWeight: typography.weight.semibold, color: colors.textSecondary },
 });
 
 export default DutyCard;

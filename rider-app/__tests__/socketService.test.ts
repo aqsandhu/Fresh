@@ -9,6 +9,7 @@ type FakeSocket = {
   on: jest.Mock;
   off: jest.Mock;
   removeAllListeners: jest.Mock;
+  connect: jest.Mock;
   disconnect: jest.Mock;
   connected: boolean;
   active: boolean;
@@ -16,9 +17,9 @@ type FakeSocket = {
   io: { on: jest.Mock };
 };
 const mockSockets: FakeSocket[] = [];
-const mockIo = jest.fn((_url: string, opts: { auth: unknown }) => {
+const mockIo = jest.fn((_url: string, opts: Record<string, unknown>) => {
   const s: FakeSocket = {
-    handlers: {}, managerHandlers: {}, emit: jest.fn(), off: jest.fn(), removeAllListeners: jest.fn(), disconnect: jest.fn(),
+    handlers: {}, managerHandlers: {}, emit: jest.fn(), off: jest.fn(), removeAllListeners: jest.fn(), connect: jest.fn(), disconnect: jest.fn(),
     connected: true, active: true, auth: opts.auth,
     on: jest.fn((event: string, cb: Handler) => { s.handlers[event] = cb; }),
     io: { on: jest.fn((event: string, cb: Handler) => { s.managerHandlers[event] = cb; }) },
@@ -26,7 +27,7 @@ const mockIo = jest.fn((_url: string, opts: { auth: unknown }) => {
   mockSockets.push(s);
   return s;
 });
-jest.mock('socket.io-client', () => ({ io: (url: string, opts: { auth: unknown }) => mockIo(url, opts) }));
+jest.mock('socket.io-client', () => ({ io: (url: string, opts: Record<string, unknown>) => mockIo(url, opts) }));
 
 const mockAuth = { token: 'tok-1' as string | null, endSession: jest.fn() };
 jest.mock('../src/store/authStore', () => ({ useAuthStore: { getState: () => mockAuth } }));
@@ -42,11 +43,21 @@ const mockNotify = {
   notifyTaskUpdated: jest.fn(async () => undefined), notifyInfo: jest.fn(async () => undefined), notifyChat: jest.fn(async () => undefined),
 };
 jest.mock('../src/services/notification.service', () => ({ get notificationService() { return mockNotify; } }));
-const mockDuty = { isOnDuty: true, teardown: jest.fn(async () => undefined) };
+const mockDuty = { endedByOffice: jest.fn(async () => undefined), followServer: jest.fn(async () => undefined) };
 jest.mock('../src/store/dutyStore', () => ({ useDutyStore: { getState: () => mockDuty } }));
+
+/** The token the socket would send right now. */
+const tokenSent = () => {
+  const send = jest.fn();
+  (mockIo.mock.calls[0][1].auth as (cb: typeof send) => void)(send);
+  return send.mock.calls[0][0].token;
+};
 
 import socketService, { setActiveChatOrder } from '../src/services/socket.service';
 import { useSettingsStore } from '../src/store/settingsStore';
+
+const mockRefresh = jest.fn(async (): Promise<string | null> => null);
+jest.mock('../src/lib/tokenRefresh', () => ({ refreshAccessToken: () => mockRefresh() }));
 
 const last = () => mockSockets[mockSockets.length - 1];
 
@@ -55,7 +66,6 @@ beforeEach(() => {
   mockSockets.length = 0;
   jest.clearAllMocks();
   mockAuth.token = 'tok-1';
-  mockDuty.isOnDuty = true;
   jest.spyOn(console, 'log').mockImplementation(() => undefined);
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
@@ -67,30 +77,82 @@ describe('connection', () => {
     expect(mockIo).not.toHaveBeenCalled();
   });
 
-  it('connects with the token over websocket, once per token', () => {
+  it('connects over websocket once; every attempt asks for the token of that moment', () => {
     socketService.connect();
     socketService.connect();
     expect(mockIo).toHaveBeenCalledTimes(1);
-    expect(mockIo.mock.calls[0][1]).toMatchObject({ auth: { token: 'tok-1' }, transports: ['websocket'] });
-    expect(socketService.isConnected()).toBe(true);
+    expect(mockIo.mock.calls[0][1]).toMatchObject({ transports: ['websocket'], reconnectionAttempts: Infinity });
+    expect(tokenSent()).toBe('tok-1');
+    // Refreshed after 15 minutes: same socket, new token at the next attempt.
     mockAuth.token = 'tok-2';
-    socketService.connect();
-    expect(mockIo).toHaveBeenCalledTimes(2);
-    expect(mockSockets[0].disconnect).toHaveBeenCalled();
+    socketService.tokenRefreshed();
+    expect(mockIo).toHaveBeenCalledTimes(1);
+    expect(tokenSent()).toBe('tok-2');
+    expect(socketService.isConnected()).toBe(true);
   });
 
-  it('after a reconnect: the newest token, rooms joined again, tasks re-synced', () => {
+  it('after a reconnect: rooms joined again, tasks re-synced, duty compared with the office', () => {
     socketService.connect();
     socketService.subscribeToOrder('o1');
-    mockAuth.token = 'tok-refreshed';
-    last().managerHandlers.reconnect_attempt();
-    expect(last().auth).toEqual({ token: 'tok-refreshed' });
     last().emit.mockClear();
     last().handlers.connect();
     expect(last().emit).toHaveBeenCalledWith('order:subscribe', 'o1');
     expect(mockTasks.fetchActiveTasks).toHaveBeenCalled();
-    last().handlers.connect_error(new Error('jwt expired'));
-    last().handlers.disconnect('transport close');
+    expect(mockDuty.followServer).toHaveBeenCalled();
+  });
+
+  describe('the sign-in token ran out while the connection was down', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+    const down = (active: boolean) => Object.assign(last(), { connected: false, active });
+
+    it('refused by the server: a fresh token is fetched and the same socket connects again, less often each time', async () => {
+      socketService.connect();
+      down(false);
+      mockRefresh.mockImplementation(async () => (mockAuth.token = 'tok-new'));
+      last().handlers.connect_error(new Error('Invalid token'));
+      last().handlers.connect_error(new Error('Invalid token'));
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(mockRefresh).toHaveBeenCalledTimes(1);
+      expect(last().connect).toHaveBeenCalledTimes(1);
+      expect(tokenSent()).toBe('tok-new');
+      expect(mockIo).toHaveBeenCalledTimes(1);
+      last().handlers.connect_error(new Error('Invalid token'));
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(mockRefresh).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(mockRefresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('no signal: socket.io goes on trying by itself, nothing is refreshed', async () => {
+      socketService.connect();
+      down(true);
+      last().handlers.connect_error(new Error('websocket error'));
+      last().handlers.disconnect('transport close');
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(mockRefresh).not.toHaveBeenCalled();
+      expect(last().connect).not.toHaveBeenCalled();
+    });
+
+    it('the server hung up: connected again; the app has a new token: at once', async () => {
+      socketService.connect();
+      down(false);
+      last().handlers.disconnect('io server disconnect');
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(last().connect).toHaveBeenCalledTimes(1);
+      socketService.tokenRefreshed();
+      expect(last().connect).toHaveBeenCalledTimes(2);
+    });
+
+    it('signed out meanwhile: stays down', async () => {
+      socketService.connect();
+      down(false);
+      last().handlers.connect_error(new Error('Invalid token'));
+      socketService.disconnect();
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(mockRefresh).not.toHaveBeenCalled();
+      expect(mockIo).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
@@ -124,11 +186,9 @@ describe('server events', () => {
 
   it('office switched duty off: duty ends on the phone too', () => {
     last().handlers['rider:status_changed']({ status: 'offline' });
-    expect(mockDuty.teardown).toHaveBeenCalled();
-    expect(mockNotify.notifyInfo).toHaveBeenCalled();
-    mockDuty.teardown.mockClear();
+    expect(mockDuty.endedByOffice).toHaveBeenCalledTimes(1);
     last().handlers['rider:status_changed']({ status: 'available' });
-    expect(mockDuty.teardown).not.toHaveBeenCalled();
+    expect(mockDuty.endedByOffice).toHaveBeenCalledTimes(1);
   });
 
   it('cash counted: stats refreshed and rider told', () => {
@@ -178,7 +238,7 @@ describe('sending', () => {
     socketService.unsubscribeFromOrder('o9');
     socketService.sendChatMessage('o9', 'on my way');
     socketService.emitTyping('o9', true);
-    socketService.emitLocation('r1', 32.1, 74.2);
+    expect(socketService.emitLocation('r1', 32.1, 74.2)).toBe(true);
     expect(s.emit.mock.calls).toEqual([
       ['order:subscribe', 'o9'],
       ['order:unsubscribe', 'o9'],
@@ -186,6 +246,9 @@ describe('sending', () => {
       ['chat:typing', { orderId: 'o9', isTyping: true }],
       ['rider:location', { riderId: 'r1', latitude: 32.1, longitude: 74.2, accuracy: null }],
     ]);
+    s.connected = false;
+    expect(socketService.emitLocation('r1', 32.1, 74.2)).toBe(false); // an old position must not go out later
+    s.connected = true;
     const cb = jest.fn();
     socketService.on('x', cb);
     socketService.off('x', cb);

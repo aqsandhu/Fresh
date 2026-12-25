@@ -75,7 +75,8 @@ const Button: React.FC<ButtonProps> = ({
       style={[
         styles.button,
         {
-          height,
+          // Grows with large font sizes and long (Urdu) labels instead of cutting them.
+          minHeight: height,
           backgroundColor: isDisabled && bg !== 'transparent' ? colors.gray200 : bg,
           borderColor: isDisabled ? colors.gray300 : border,
           borderWidth: variant === 'outline' ? 2 : 0,
@@ -89,12 +90,12 @@ const Button: React.FC<ButtonProps> = ({
       {loading ? (
         <View style={styles.row}>
           <ActivityIndicator size="small" color={textColor} />
-          <Text style={[styles.text, { color: textColor, fontSize }, textStyle]}>{title}</Text>
+          <Text style={[styles.text, { color: textColor, fontSize }, textStyle]} numberOfLines={3}>{title}</Text>
         </View>
       ) : (
         <View style={styles.row}>
           {iconPosition === 'left' && iconNode}
-          <Text style={[styles.text, { color: textColor, fontSize }, textStyle]} numberOfLines={1}>
+          <Text style={[styles.text, { color: textColor, fontSize }, textStyle]} numberOfLines={3}>
             {title}
           </Text>
           {iconPosition === 'right' && iconNode}
@@ -109,10 +110,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.md,
+    paddingVertical: spacing.xs,
   },
   fullWidth: { width: '100%' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  text: { fontWeight: typography.weight.bold, letterSpacing: 0.2 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, maxWidth: '100%' },
+  text: { flexShrink: 1, textAlign: 'center', fontWeight: typography.weight.bold, letterSpacing: 0.2 },
   iconLeft: { marginRight: 0 },
   iconRight: { marginLeft: 0 },
 });

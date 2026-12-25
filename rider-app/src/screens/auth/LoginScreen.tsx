@@ -5,10 +5,10 @@ import {
   StyleSheet,
   TextInput,
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   TouchableOpacity,
   Linking,
+  useWindowDimensions,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,6 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import { passwordResetService } from '../../services/passwordReset.service';
 import type { AuthStackParamList } from '../../types';
 import { useT } from '../../i18n';
+import { useKeyboardOpen } from '../../hooks/useKeyboardOpen';
 import Button from '../../components/Button';
 import { BrandLogo } from '../../components/BrandLogo';
 import { Banner } from '../../components/ui';
@@ -48,6 +49,8 @@ const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [phoneError, setPhoneError] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const { height } = useWindowDimensions();
+  const typing = useKeyboardOpen();
   const passwordRef = useRef<TextInput>(null);
 
   const { login, isLoading, error, clearError, sessionEndReason, clearSessionEndReason } = useAuthStore();
@@ -95,17 +98,26 @@ const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" bounces={false}>
-          <View style={styles.hero}>
-            <BrandLogo height={72} />
-            <Text style={styles.heroTitle}>{t('auth.title')}</Text>
-            <Text style={styles.heroSubtitle}>{t('auth.subtitle')}</Text>
+          <View style={[styles.hero, typing && styles.heroSmall]}>
+            <BrandLogo height={typing ? 40 : height < 700 ? 72 : 96} />
+            {/* While typing, the fields and the button need the room. */}
+            {typing ? null : (
+              <>
+                <Text style={styles.heroTitle}>{t('auth.title')}</Text>
+                <Text style={styles.heroSubtitle}>{t('auth.subtitle')}</Text>
+              </>
+            )}
           </View>
 
           <View style={styles.form}>
-            <Text style={styles.welcome}>{t('auth.welcome')}</Text>
-            <Text style={styles.instruction}>{t('auth.instruction')}</Text>
+            {typing ? null : (
+              <>
+                <Text style={styles.welcome}>{t('auth.welcome')}</Text>
+                <Text style={styles.instruction}>{t('auth.instruction')}</Text>
+              </>
+            )}
 
             {sessionEndReason ? (
               <Banner
@@ -244,14 +256,15 @@ const styles = StyleSheet.create({
   applyText: { fontSize: typography.size.sm, color: colors.primary, fontWeight: typography.weight.semibold, textAlign: 'center' },
   container: { flex: 1, backgroundColor: colors.gray900 },
   flex: { flex: 1 },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', padding: spacing.xl },
-  hero: { alignItems: 'center', marginBottom: spacing.xl },
-  heroTitle: { fontSize: typography.size.xxl, fontWeight: typography.weight.heavy, color: colors.white, marginTop: spacing.md },
-  heroSubtitle: { fontSize: typography.size.md, color: colors.gray400, marginTop: spacing.xs },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', padding: spacing.lg },
+  hero: { alignItems: 'center', marginBottom: spacing.lg },
+  heroSmall: { marginBottom: spacing.md },
+  heroTitle: { textAlign: 'center', fontSize: typography.size.xxl, fontWeight: typography.weight.heavy, color: colors.white, marginTop: spacing.md },
+  heroSubtitle: { textAlign: 'center', fontSize: typography.size.md, color: colors.gray300, marginTop: spacing.xs },
   form: {
     backgroundColor: colors.surface,
     borderRadius: radius.xl,
-    padding: spacing.xl,
+    padding: spacing.lg,
     ...shadow.raised,
   },
   welcome: { fontSize: typography.size.xl, fontWeight: typography.weight.bold, color: colors.text },
@@ -271,12 +284,12 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   inputError: { borderColor: colors.danger, backgroundColor: colors.dangerSoft },
-  input: { flex: 1, fontSize: typography.size.lg, color: colors.text, paddingVertical: spacing.sm },
+  input: { flex: 1, fontSize: typography.size.md, color: colors.text, paddingVertical: spacing.sm },
   eye: { padding: spacing.xs },
   errorText: { fontSize: typography.size.sm, color: colors.danger, marginTop: spacing.xs },
   submit: { marginTop: spacing.sm },
   help: { fontSize: typography.size.sm, color: colors.textMuted, textAlign: 'center', marginTop: spacing.lg },
-  legalRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: spacing.lg },
+  legalRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', marginTop: spacing.lg },
   legalLink: { minHeight: TOUCH_TARGET, justifyContent: 'center', paddingHorizontal: spacing.md },
   legalText: { fontSize: typography.size.sm, color: colors.gray300, textDecorationLine: 'underline' },
   legalDot: { color: colors.gray500 },

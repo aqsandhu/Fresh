@@ -108,6 +108,7 @@ describe('incoming events', () => {
     ['ocp:shortage', { productName: 'Aloo' }, 'OCP stock shortage|Aloo is short at an OCP', '/admin/ocp'],
     ['rider:sync_issue', { orderId: 'o4', orderNumber: 'ORD-4', message: 'Bilal: delivery of #ORD-4 was not recorded' }, "Rider's entry was not recorded|Bilal: delivery of #ORD-4 was not recorded", '/admin/orders?search=ORD-4'],
     ['rider:sync_issue', { attaRequestId: 'at4', orderNumber: 'ATA-4' }, "Rider's entry was not recorded|A rider's delivery entry was refused — please check with the rider", '/admin/atta-requests'],
+    ['rider:location_lost', { message: 'Bilal is off duty with 2 order(s) in hand — location is switched off on the phone. Please call them.' }, 'Rider cannot be followed|Bilal is off duty with 2 order(s) in hand', '/admin/riders'],
     ['rider:arrived', { orderNumber: 'R-5' }, 'Rider at the door|A rider has arrived at a restaurant', '/admin/orders?search=R-5'],
   ])('%s becomes "%s"', async (ev, data, text, link) => {
     renderProvider();

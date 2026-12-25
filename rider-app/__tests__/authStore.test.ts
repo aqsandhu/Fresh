@@ -4,7 +4,7 @@
 // were not sent yet: those stay on the phone for the same rider.
 const mockAuthService = { login: jest.fn(), getProfile: jest.fn(), logout: jest.fn(async () => undefined) };
 jest.mock('../src/services/auth.service', () => ({ __esModule: true, get default() { return mockAuthService; } }));
-const mockSocket = { disconnect: jest.fn() };
+const mockSocket = { disconnect: jest.fn(), tokenRefreshed: jest.fn() };
 jest.mock('../src/services/socket.service', () => ({ __esModule: true, get default() { return mockSocket; } }));
 const mockTokens = { storeTokens: jest.fn(async () => undefined), clearTokens: jest.fn(async () => undefined), getStoredToken: jest.fn() };
 jest.mock('../src/lib/secureTokens', () => ({
@@ -99,6 +99,7 @@ it('app start: signed in only when secure storage has a token', async () => {
 it('session events from the API layer reach the store', () => {
   handlers.onTokenUpdate('fresh');
   expect(store()).toMatchObject({ token: 'fresh', isAuthenticated: true });
+  expect(mockSocket.tokenRefreshed).toHaveBeenCalled(); // the live connection takes it over
   handlers.onClear();
   expect(store().isAuthenticated).toBe(false);
 });
