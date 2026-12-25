@@ -185,15 +185,33 @@ export interface RiderReviews {
   reviews: RiderReview[];
 }
 
-export interface CashSettlement {
+export type HandOverStatus = 'waiting' | 'received' | 'received_with_difference' | 'rejected' | 'cancelled';
+
+/** One cash hand-over: what the rider said, what the office received. */
+export interface CashHandOver {
   id: string;
-  amount: number;
-  status: string;
-  note?: string | null;
-  receivedAt: string;
-  receivedByName?: string | null;
-  orderCount: number;
-  attaCount: number;
+  /** null = the office received cash without a hand-in from the app. */
+  handInId: string | null;
+  status: HandOverStatus;
+  at: string;
+  decidedAt: string | null;
+  declared: number | null;
+  received: number | null;
+  /** received − declared; null when there is nothing to compare. */
+  difference: number | null;
+  stillOwed: number | null;
+  receivedByName: string | null;
+  riderNote: string | null;
+  officeNote: string | null;
+}
+
+export interface RiderCash {
+  /** false: the office system cannot take hand-ins from the app yet. */
+  supported: boolean;
+  owed: number;
+  oldestAt: string | null;
+  waiting: CashHandOver | null;
+  history: CashHandOver[];
 }
 
 export interface AppSettings {

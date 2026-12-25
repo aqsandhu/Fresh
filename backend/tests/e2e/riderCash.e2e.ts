@@ -330,8 +330,8 @@ suite('real database — rider cash hand-in', () => {
     await delivered(r, 60, 0);
     const race = await Promise.all([declare(r, 60), declare(r, 60), declare(r, 60)]);
     expect(race.map((x) => x.status).sort()).toEqual([201, 409, 409]);
-    expect((await api('POST', '/rider/cash-hand-ins', r.token, { client_ref: 'x', amount: 5 })).status).toBe(422);
-    expect((await api('POST', '/rider/cash-hand-ins', r.token, { client_ref: ref(), amount: 0 })).status).toBe(422);
+    expect((await api('POST', '/rider/cash-hand-ins', r.token, { client_ref: 'x', amount: 5 })).status).toBe(400);
+    expect((await api('POST', '/rider/cash-hand-ins', r.token, { client_ref: ref(), amount: 0 })).status).toBe(400);
   });
 
   it('two admins confirm at the same moment: counted once — with a hand-in, a part without one, and one admin pressing twice', async () => {

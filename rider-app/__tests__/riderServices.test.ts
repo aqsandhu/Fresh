@@ -84,11 +84,7 @@ describe('task service', () => {
     expect(s.payment).toMatchObject({ cashInHand: 5000, paymentPending: 4400, pendingLines: 4 });
   });
 
-  it('cash hand-overs and reviews are mapped for the screens', async () => {
-    mockApi.get.mockResolvedValueOnce({ success: true, data: [{ id: 1, amount: '1500', received_at: 'x', order_count: '3' }] });
-    expect(await taskService.getCashSettlements()).toEqual([
-      { id: '1', amount: 1500, status: 'received', note: null, receivedAt: 'x', receivedByName: null, orderCount: 3, attaCount: 0 },
-    ]);
+  it('reviews are mapped for the screens', async () => {
     mockApi.get.mockResolvedValueOnce({ success: true, data: { rating: '4.8', ratingCount: 9, reviews: [{ id: 2, rating: 5, comment: 'Fast', customer_first_name: 'Sara' }] } });
     const r = await taskService.getReviews();
     expect(r).toMatchObject({ rating: 4.8, ratingCount: 9 });

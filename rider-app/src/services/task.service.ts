@@ -9,7 +9,6 @@ import {
   RiderStatsData,
   GeoPoint,
   RiderReviews,
-  CashSettlement,
   TaskActionName,
 } from '../types';
 import { API_BASE_URL, PHOTO_UPLOAD_TIMEOUT } from '../utils/constants';
@@ -332,21 +331,6 @@ class TaskService {
         pendingLines: toNumber(pay.pendingOrders) + toNumber(pay.pendingAtta),
       },
     };
-  }
-
-  async getCashSettlements(): Promise<CashSettlement[]> {
-    const response = await apiService.get<ApiResponse<any[]>>('/rider/cash-settlements');
-    const rows = unwrap(response, 'Failed to load cash hand-overs') || [];
-    return rows.map((r: any) => ({
-      id: String(r.id),
-      amount: toNumber(r.amount),
-      status: r.status || 'received',
-      note: r.note ?? null,
-      receivedAt: r.received_at,
-      receivedByName: r.received_by_name ?? null,
-      orderCount: toNumber(r.order_count),
-      attaCount: toNumber(r.atta_count),
-    }));
   }
 
   async getReviews(): Promise<RiderReviews> {

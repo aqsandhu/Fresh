@@ -35,6 +35,8 @@ const mockTasks = {
   fetchMyStats: jest.fn(async () => undefined), removeTask: jest.fn(),
 };
 jest.mock('../src/store/taskStore', () => ({ useTaskStore: { getState: () => mockTasks } }));
+const mockCash = { load: jest.fn(async () => undefined) };
+jest.mock('../src/store/cashStore', () => ({ useCashStore: { getState: () => mockCash } }));
 const mockNotify = {
   notifyNewTask: jest.fn(async () => undefined), notifyTaskCancelled: jest.fn(async () => undefined),
   notifyTaskUpdated: jest.fn(async () => undefined), notifyInfo: jest.fn(async () => undefined), notifyChat: jest.fn(async () => undefined),
@@ -44,6 +46,7 @@ const mockDuty = { isOnDuty: true, teardown: jest.fn(async () => undefined) };
 jest.mock('../src/store/dutyStore', () => ({ useDutyStore: { getState: () => mockDuty } }));
 
 import socketService, { setActiveChatOrder } from '../src/services/socket.service';
+import { useSettingsStore } from '../src/store/settingsStore';
 
 const last = () => mockSockets[mockSockets.length - 1];
 
@@ -131,7 +134,22 @@ describe('server events', () => {
   it('cash counted: stats refreshed and rider told', () => {
     last().handlers['rider:cash_received']({ message: 'Rs 5,000 received' });
     expect(mockTasks.fetchMyStats).toHaveBeenCalled();
-    expect(mockNotify.notifyInfo).toHaveBeenCalledWith(expect.any(String), 'Rs 5,000 received');
+    expect(mockCash.load).toHaveBeenCalled();
+    expect(mockNotify.notifyInfo).toHaveBeenCalledWith(expect.any(String), 'Rs 5,000 received'); // an older server
+    last().handlers['rider:cash_received']({ amount: 1500, declared: 1500, difference: 0, stillOwed: 0, message: 'x' });
+    expect(mockNotify.notifyInfo).toHaveBeenLastCalledWith('Cash received by office', 'The office received Rs. 1,500 from you.');
+  });
+
+  it('cash counted with a difference: all three numbers, in his language', () => {
+    last().handlers['rider:cash_received']({ amount: 900, declared: 1500, difference: -600, stillOwed: 600, message: 'x' });
+    expect(mockNotify.notifyInfo).toHaveBeenLastCalledWith('Cash: the amounts differ', 'You said Rs. 1,500. The office received Rs. 900. Difference: Rs. 600. Still with you: Rs. 600.');
+    useSettingsStore.setState({ language: 'ur' });
+    last().handlers['rider:cash_received']({ amount: 900, declared: 1500, difference: -600, stillOwed: 600 });
+    expect(mockNotify.notifyInfo).toHaveBeenLastCalledWith('رقم میں فرق ہے', expect.stringContaining('آپ نے Rs. 1,500 بتائے۔ آفس کو Rs. 900 ملے۔ فرق: Rs. 600۔'));
+    useSettingsStore.setState({ language: 'en' });
+    last().handlers['rider:cash_rejected']({ declared: 400, reason: 'no cash given' });
+    expect(mockNotify.notifyInfo).toHaveBeenLastCalledWith('Cash not accepted', 'The office did not accept your hand-in of Rs. 400. Reason: no cash given');
+    expect(mockCash.load).toHaveBeenCalledTimes(3);
   });
 
   it('a followed order closed by the office: re-sync', () => {

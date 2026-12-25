@@ -37,9 +37,10 @@ export const createCashHandIn = asyncHandler(async (req: Request, res: Response)
   if (!riderId) return notFoundResponse(res, 'Rider not found');
   if (!(await hasRiderCashHandIns())) return errorResponse(res, NOT_READY, 503);
 
-  const clientRef: string = req.body.client_ref;
-  const amount = parseCashAmount(req.body.amount);
-  const note: string | null = String(req.body.note || '').trim() || null;
+  const clientRef = String(req.body?.client_ref || '');
+  const amount = parseCashAmount(req.body?.amount);
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) || null : null;
+  if (!/^[\w-]{8,80}$/.test(clientRef)) return errorResponse(res, 'client_ref is required', 400);
   if (amount === null) return errorResponse(res, 'Enter the amount in rupees.', 400);
 
   const flags = await cashSqlFlags();

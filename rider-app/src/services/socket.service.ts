@@ -2,7 +2,10 @@ import { io, Socket } from 'socket.io-client';
 import { API_BASE_URL } from '../utils/constants';
 import { useAuthStore } from '../store/authStore';
 import { useTaskStore } from '../store/taskStore';
+import { useCashStore } from '../store/cashStore';
 import { notificationService } from './notification.service';
+import { cashReceivedText, type CashReceivedEvent } from './cashHandIn.service';
+import { formatCurrency } from '../utils/helpers';
 import { t } from '../i18n';
 
 /** Order whose chat screen is currently open — suppress its chat toasts. */
@@ -118,10 +121,22 @@ class SocketService {
       }
     });
 
-    // Office counted the cash this rider handed over.
-    this.socket.on('rider:cash_received', (data: { message?: string }) => {
+    // Office counted the cash this rider handed over, or did not accept it.
+    const refreshCash = () => {
       useTaskStore.getState().fetchMyStats().catch(() => {});
-      notificationService.notifyInfo(t('notif.cashReceivedTitle'), data?.message || '').catch(() => {});
+      useCashStore.getState().load().catch(() => {});
+    };
+    this.socket.on('rider:cash_received', (data: CashReceivedEvent) => {
+      refreshCash();
+      const { title, body } = cashReceivedText(data);
+      notificationService.notifyInfo(title, body).catch(() => {});
+    });
+    this.socket.on('rider:cash_rejected', (data: { declared?: number; reason?: string; message?: string }) => {
+      refreshCash();
+      const body = typeof data?.declared === 'number'
+        ? t('notif.cashRejectedBody', { declared: formatCurrency(data.declared), reason: data.reason || '—' })
+        : data?.message || '';
+      notificationService.notifyInfo(t('notif.cashRejectedTitle'), body).catch(() => {});
     });
 
     // A subscribed order changed (admin cancel/deliver, etc.) — re-sync.

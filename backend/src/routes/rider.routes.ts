@@ -109,7 +109,7 @@ router.get('/stats', riderController.getMyStats);
 router.get('/cash-settlements', riderController.getMyCashSettlements);
 // "I handed in this much" — waits until the office has counted it.
 router.get('/cash-hand-ins', riderController.getMyCash);
-router.post('/cash-hand-ins', validate(riderSchemas.cashHandIn), riderController.createCashHandIn);
+router.post('/cash-hand-ins', riderController.createCashHandIn);
 router.post('/cash-hand-ins/:id/cancel', riderController.cancelCashHandIn);
 router.get('/reviews', riderController.getMyReviews);
 
