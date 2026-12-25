@@ -105,4 +105,8 @@ CREATE TRIGGER trg_keep_order_status_history
 
 ALTER TABLE riders ADD COLUMN IF NOT EXISTS location_heartbeat_since TIMESTAMPTZ;
 
+-- A rider who forgot the password asked the office for a new one (rider app,
+-- sign-in screen). Cleared when the password is changed.
+ALTER TABLE riders ADD COLUMN IF NOT EXISTS password_reset_requested_at TIMESTAMPTZ;
+
 ALTER TABLE order_status_history ENABLE ROW LEVEL SECURITY;

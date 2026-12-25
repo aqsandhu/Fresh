@@ -36,6 +36,13 @@ router.post(
   validate(authSchemas.riderForgotStart),
   authController.riderForgotPasswordStart
 );
+// No codes yet? The rider asks the office; the panel shows it on the rider.
+router.post(
+  '/forgot-password/request',
+  otpRateLimiter,
+  validate(authSchemas.riderForgotRequest),
+  authController.riderForgotPasswordRequest
+);
 router.post(
   '/forgot-password/reset',
   authRateLimiter,

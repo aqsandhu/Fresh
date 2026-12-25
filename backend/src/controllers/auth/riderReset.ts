@@ -31,6 +31,8 @@ import {
 import { deliverOtp, isSmsConfigured, isWhatsAppConfigured } from '../../services/otpSender.service';
 import { revokeAllUserRefreshTokens } from '../../services/refreshToken.service';
 import { clearPinFailures, passwordLockKey } from '../../config/pinLockout';
+import { hasOrderStatusHistory } from '../../config/controlsSchema';
+import { emitRiderEventToAdmins } from '../../config/socket';
 import logger from '../../utils/logger';
 import { SALT_ROUNDS } from './shared';
 
@@ -39,6 +41,7 @@ const NOT_AVAILABLE =
 // One answer whether or not the number belongs to a rider — the endpoint must
 // not tell a stranger which phone numbers are rider accounts.
 const CODE_SENT = 'If this number belongs to a rider account, a code has been sent to it.';
+const REQUEST_SENT = 'If this number belongs to a rider account, the office has been told.';
 const BAD_CODE = 'The code is wrong or has expired. Please request a new one.';
 
 /** True only when a real one-time code can be delivered (never in bypass). */
@@ -60,7 +63,41 @@ async function findVerifiedRider(phone: string): Promise<{ id: string } | null> 
 
 // GET /api/rider/auth-options — what the rider app's sign-in screen may offer.
 export const riderAuthOptions = asyncHandler(async (_req: Request, res: Response) => {
-  successResponse(res, { passwordResetByCode: riderCodeResetAvailable() }, 'Rider sign-in options');
+  successResponse(
+    res,
+    { passwordResetByCode: riderCodeResetAvailable(), passwordResetByOffice: true },
+    'Rider sign-in options'
+  );
+});
+
+// POST /api/rider/forgot-password/request   { phone }
+// Without codes: the rider asks the office for a new password. This changes no
+// password and signs nobody out — it only puts a mark on the rider in the admin
+// panel, where a person who may manage riders sets a new one and tells him. The
+// office must call the rider's SAVED number: anyone can type a phone number here.
+export const riderForgotPasswordRequest = asyncHandler(async (req: Request, res: Response) => {
+  const normalizedPhone = normalizePhoneNumber((req.body as { phone: string }).phone);
+  // One mark and one alert per rider in 10 minutes, however often he taps.
+  const marked = await query(
+    `UPDATE riders r SET password_reset_requested_at = NOW()
+       FROM users u
+      WHERE u.id = r.user_id AND u.phone = $1 AND u.role = 'rider'
+        AND u.deleted_at IS NULL AND r.deleted_at IS NULL
+        AND r.verification_status <> 'rejected'
+        AND (r.password_reset_requested_at IS NULL OR r.password_reset_requested_at < NOW() - INTERVAL '10 minutes')
+      RETURNING r.id, u.full_name`,
+    [normalizedPhone]
+  );
+  const rider = marked.rows[0];
+  if (rider) {
+    emitRiderEventToAdmins(rider.id, 'rider:password_request', {
+      riderId: rider.id,
+      riderName: rider.full_name,
+      message: `${rider.full_name || 'A rider'} forgot the password and asks for a new one. Call the saved number, then set it in Riders.`,
+    });
+    logger.info('Rider asked the office for a new password', { riderId: rider.id });
+  }
+  successResponse(res, { ok: true }, REQUEST_SENT);
 });
 
 // POST /api/rider/forgot-password/start   { phone, channel? }
@@ -151,6 +188,9 @@ export const riderForgotPasswordReset = asyncHandler(async (req: Request, res: R
   // earlier wrong guesses no longer keeps the rider out.
   await revokeAllUserRefreshTokens(rider.id);
   await clearPinFailures(passwordLockKey('rider', normalizedPhone));
+  if (await hasOrderStatusHistory()) {
+    await query('UPDATE riders SET password_reset_requested_at = NULL WHERE user_id = $1', [rider.id]);
+  }
 
   logger.info('Rider password reset by one-time code', { userId: rider.id });
   successResponse(res, { ok: true }, 'Password changed. Please sign in with your new password.');

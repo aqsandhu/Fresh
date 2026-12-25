@@ -30,9 +30,9 @@ type Props = Partial<NativeStackScreenProps<AuthStackParamList, 'Login'>>;
 
 const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t } = useT();
-  // "Forgot password?" is offered only while the server can send a real
-  // one-time code (WhatsApp / SMS). Until that service is switched on the
-  // link stays hidden and the rider is told to contact the office, as before.
+  // "Forgot password?" is always there. While the server can send a real
+  // one-time code (WhatsApp / SMS) the rider resets the password alone;
+  // otherwise the same screen asks the office for a new one.
   const [canResetByCode, setCanResetByCode] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -194,9 +194,9 @@ const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
                 </TouchableOpacity>
               </View>
               {passwordError ? <Text style={styles.errorText}>{passwordError}</Text> : null}
-              {canResetByCode && navigation ? (
+              {navigation ? (
                 <TouchableOpacity
-                  onPress={() => navigation.navigate('ForgotPassword', { phone })}
+                  onPress={() => navigation.navigate('ForgotPassword', { phone, byCode: canResetByCode })}
                   accessibilityRole="link"
                   style={styles.forgotLink}
                   testID="login-forgot"

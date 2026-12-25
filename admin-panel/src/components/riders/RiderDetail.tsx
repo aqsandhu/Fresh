@@ -4,7 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, BarChart3, Wallet, Clock, Save, DollarSign, ListChecks, History, Banknote, MessageSquareWarning,
-  Star, Phone, Navigation2, Image as ImageIcon, Loader2,
+  KeyRound, Star, Phone, Navigation2, Image as ImageIcon, Loader2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { isQueued } from '@/lib/approvalQueue';
@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { CashHandOvers, ReceiveCashModal } from '@/components/riders/RiderCash';
+import { RiderPasswordModal } from '@/components/riders/RiderPasswordModal';
 import { riderService } from '@/services/rider.service';
 import { settingsService } from '@/services/settings.service';
 import { financeService } from '@/services/finance.service';
@@ -46,6 +47,7 @@ interface Props {
 export const RiderDetail: React.FC<Props> = ({ rider, onBack, onTrack }) => {
   const [tab, setTab] = useState<Tab>('overview');
   const [receiveOpen, setReceiveOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const { user } = useAuthContext();
   const canReceiveCash = hasPermission(user?.permissions, 'finance.rider_cash.receive');
@@ -74,6 +76,9 @@ export const RiderDetail: React.FC<Props> = ({ rider, onBack, onTrack }) => {
         <Button variant="outline" onClick={onBack} leftIcon={<ArrowLeft className="w-4 h-4" />}>Back to riders</Button>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => onTrack(rider)} leftIcon={<Navigation2 className="w-4 h-4" />}>Live location</Button>
+          {canManage && (
+            <Button variant="outline" onClick={() => setPasswordOpen(true)} leftIcon={<KeyRound className="w-4 h-4" />}>Change password</Button>
+          )}
           {canPay && (
             <Button variant="outline" onClick={() => setPayOpen(true)} leftIcon={<DollarSign className="w-4 h-4" />}>Pay rider</Button>
           )}
@@ -195,6 +200,7 @@ export const RiderDetail: React.FC<Props> = ({ rider, onBack, onTrack }) => {
       {tab === 'cash' && <CashHandOvers riderId={rider.id} />}
       {tab === 'feedback' && <Feedback riderId={rider.id} />}
 
+      {passwordOpen && <RiderPasswordModal rider={rider} onClose={() => setPasswordOpen(false)} />}
       {receiveOpen && (
         <ReceiveCashModal
           rider={rider}

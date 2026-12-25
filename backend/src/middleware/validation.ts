@@ -224,6 +224,9 @@ export const authSchemas = {
     phone: commonSchemas.phone.required(),
     channel: Joi.string().valid('whatsapp', 'sms'),
   }),
+  riderForgotRequest: Joi.object({
+    phone: commonSchemas.phone.required(),
+  }),
   riderForgotReset: Joi.object({
     phone: commonSchemas.phone.required(),
     code: otpCodeField,

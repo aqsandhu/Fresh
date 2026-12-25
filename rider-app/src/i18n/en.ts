@@ -77,7 +77,11 @@ const en = {
   'forgot.sendFailed': 'Could not send the code. Please try again.',
   'forgot.resetFailed': 'Could not change the password. Please try again.',
   'forgot.done': 'Password changed. Sign in with your new password.',
-  'forgot.help': 'No code? Contact your Fresh Bazar admin to reset the password.',
+  'forgot.help': 'No code? Ask the office for a new password',
+  'forgot.officeStep': 'Enter your rider phone number. The office will be told, and will call your saved number to give you a new password.',
+  'forgot.officeSend': 'Ask the office',
+  'forgot.officeDone': 'If {phone} is a rider account, the office has been told. They will call you with a new password.',
+  'forgot.officeFailed': 'Could not reach the office. Please try again or call them.',
 
   // ── Tabs ────────────────────────────────────────────────────────────────
   'tabs.home': 'Home',

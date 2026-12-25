@@ -238,6 +238,8 @@ export interface Rider {
   longitude?: number | null;
   locationAccuracy?: number | null;
   locationUpdatedAt?: string | null;
+  /** The rider asked for a new password from the sign-in screen (cleared when it is changed). */
+  passwordResetRequestedAt?: string | null;
   /** GPS reached the server in the last few minutes and the rider is on duty. */
   isOnline?: boolean;
   /** assigned + in_progress tasks right now. */

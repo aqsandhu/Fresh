@@ -28,8 +28,8 @@ function toApiError(error: unknown, fallback: string): ApiError {
 class PasswordResetService {
   /**
    * Whether the server can send a real code right now. False on any failure —
-   * the "Forgot password?" link then simply stays hidden (it is switched off
-   * on the server until WhatsApp / SMS codes go live).
+   * "Forgot password?" then asks the office instead (askOffice below), which
+   * works without codes.
    */
   async isAvailable(): Promise<boolean> {
     try {
@@ -51,6 +51,15 @@ class PasswordResetService {
       return { resendInSec: Number.isFinite(wait) && wait > 0 ? wait : 45 };
     } catch (error) {
       throw toApiError(error, 'Could not send the code. Please try again.');
+    }
+  }
+
+  /** No codes: tell the office. A person there sets a new password and calls. */
+  async askOffice(phone: string): Promise<void> {
+    try {
+      await client.post('/rider/forgot-password/request', { phone });
+    } catch (error) {
+      throw toApiError(error, 'Could not reach the office. Please try again.');
     }
   }
 

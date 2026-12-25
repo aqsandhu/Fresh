@@ -41,7 +41,7 @@ jest.mock('@/services/order.service', () => ({
   orderService: {
     getOrders: jest.fn(), getOrderById: jest.fn(), updateOrderStatus: jest.fn(), bulkUpdateOrderStatus: jest.fn(),
     assignRider: jest.fn(), returnToStore: jest.fn(), togglePhoneVisibility: jest.fn(), markPaymentReceived: jest.fn(),
-    deleteOrder: jest.fn(), updateItemWeight: jest.fn(), assignToOcp: jest.fn(), setOcpPhoneVisibility: jest.fn(),
+    deleteOrder: jest.fn(), updateItemWeight: jest.fn(), closeGoodsDue: jest.fn(), assignToOcp: jest.fn(), setOcpPhoneVisibility: jest.fn(),
   },
 }));
 jest.mock('@/services/rider.service', () => ({ riderService: { getRiders: jest.fn(), getRiderLocation: jest.fn() } }));
@@ -73,8 +73,8 @@ beforeEach(() => {
   listed = [order(), order({ id: 'o2', orderNumber: 'ORD-1002', status: 'confirmed', customerName: 'Sara Khan' })];
   orders.getOrders.mockImplementation(async () => ({ orders: listed, pagination: { page: 1, limit: 10, total: listed.length, totalPages: 1 } }) as any);
   orders.getOrderById.mockImplementation(async (id: string) => listed.find((o) => o.id === id) as any);
-  orders.updateOrderStatus.mockResolvedValue({} as any);
-  orders.bulkUpdateOrderStatus.mockResolvedValue({ updated: 2 } as any);
+  orders.updateOrderStatus.mockResolvedValue({ order: {}, warning: null } as any);
+  orders.bulkUpdateOrderStatus.mockResolvedValue({ updated: 2, skipped: [], waiting: [] });
   orders.assignRider.mockResolvedValue({ order: {}, riderPay: 100, payWarning: null } as any);
   riders.getRiders.mockResolvedValue([
     { id: 'r1', fullName: 'Bilal Rider', verificationStatus: 'verified', status: 'available', activeTasks: 0 },
@@ -140,18 +140,110 @@ describe('status changes', () => {
     fireEvent.change(within(dialog).getByLabelText('Note (Optional)'), { target: { value: 'called customer' } });
     const before = orders.getOrders.mock.calls.length;
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update Status' }));
-    await waitFor(() => expect(orders.updateOrderStatus).toHaveBeenCalledWith('o1', 'confirmed', 'called customer'));
+    await waitFor(() => expect(orders.updateOrderStatus).toHaveBeenCalledWith('o1', { status: 'confirmed', reason: 'called customer' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(orders.getOrders.mock.calls.length).toBeGreaterThan(before);
   });
 
-  it('a delivered order cannot be moved: the choice is locked and says why', async () => {
+  const pickInRow = async (value: string, orderNumber = 'ORD-1001') =>
+    fireEvent.change(within(await row(orderNumber)).getByLabelText(`Change the status of order ${orderNumber}`), { target: { value } });
+  const save = (name: string | RegExp = 'Update Status') => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name }));
+
+  it('the list in the row moves an order straight on, skipping steps', async () => {
+    render(<Orders />);
+    await pickInRow('ready_for_pickup');
+    await waitFor(() => expect(orders.updateOrderStatus).toHaveBeenCalledWith('o1', { status: 'ready_for_pickup' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('cancelling from the list asks why first; "other" must be written', async () => {
+    render(<Orders />);
+    await pickInRow('cancelled');
+    expect(orders.updateOrderStatus).not.toHaveBeenCalled();
+    save('Cancel this order');
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose the reason');
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'other' } });
+    save('Cancel this order');
+    expect(screen.getByRole('alert')).toHaveTextContent('Write the reason');
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'customer_asked' } });
+    save('Cancel this order');
+    await waitFor(() => expect(orders.updateOrderStatus).toHaveBeenCalledWith('o1', { status: 'cancelled', reasonCode: 'customer_asked' }));
+  });
+
+  it('cancelling an order that is on the road asks whether the goods are back', async () => {
+    listed = [order({ status: 'out_for_delivery', riderId: 'r1', riderName: 'Bilal' })];
+    render(<Orders />);
+    await pickInRow('cancelled');
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'refused_at_door' } });
+    save('Cancel this order');
+    expect(screen.getByRole('alert')).toHaveTextContent('Say whether the goods are back');
+    fireEvent.click(screen.getByLabelText(/still with the rider/));
+    save('Cancel this order');
+    await waitFor(() => expect(orders.updateOrderStatus).toHaveBeenCalledWith('o1', { status: 'cancelled', reasonCode: 'refused_at_door', goodsReturned: false }));
+  });
+
+  it('"delivered" says whose cash it becomes before anything is saved', async () => {
+    listed = [order({ status: 'out_for_delivery', riderId: 'r1', riderName: 'Bilal' })];
+    render(<Orders />);
+    await pickInRow('delivered');
+    expect(screen.getByRole('dialog')).toHaveTextContent(/500.*cash will be counted with rider Bilal/);
+    expect(orders.updateOrderStatus).not.toHaveBeenCalled();
+    save();
+    await waitFor(() => expect(orders.updateOrderStatus).toHaveBeenCalledWith('o1', { status: 'delivered' }));
+  });
+
+  it('"out for delivery" needs a rider or the name of who takes it', async () => {
+    render(<Orders />);
+    await pickInRow('out_for_delivery');
+    await waitFor(() => expect(screen.getByLabelText('Rider who takes it')).toHaveTextContent('Bilal Rider'));
+    save();
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose the rider');
+    fireEvent.change(screen.getByLabelText('Rider who takes it'), { target: { value: 'r1' } });
+    save();
+    await waitFor(() => expect(orders.updateOrderStatus).toHaveBeenCalledWith('o1', { status: 'out_for_delivery', riderId: 'r1' }));
+  });
+
+  it('a refusal from the server stays readable in the dialog', async () => {
+    orders.updateOrderStatus.mockRejectedValueOnce(new Error('This cash was already handed in'));
     listed = [order({ status: 'delivered', paymentStatus: 'completed' })];
     render(<Orders />);
-    fireEvent.click(within(await row('ORD-1001')).getByRole('button', { name: 'Update' }));
-    const select = within(screen.getByRole('dialog')).getByLabelText('New Status');
-    expect(select).toBeDisabled();
-    expect(screen.getByText(/its status can no longer be changed/)).toBeInTheDocument();
+    await pickInRow('ready_for_pickup');
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'not_delivered' } });
+    save();
+    expect(await screen.findByRole('alert')).toHaveTextContent('This cash was already handed in');
+  });
+
+  it('a cancelled order is final: no list in the row, and the dialog says why', async () => {
+    listed = [order({ status: 'cancelled' })];
+    render(<Orders />);
+    const r = await row('ORD-1001');
+    expect(within(r).queryByLabelText(/Change the status/)).toBeNull();
+  });
+
+  it('goods still with the rider show in the row and are closed from there', async () => {
+    orders.closeGoodsDue.mockResolvedValue(undefined);
+    listed = [order({ status: 'cancelled', goodsDue: true, goodsDueRiderName: 'Bilal' })];
+    render(<Orders />);
+    fireEvent.click(within(await row('ORD-1001')).getByRole('button', { name: /Goods with Bilal/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Never came back' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Write what happened');
+    expect(orders.closeGoodsDue).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, goods are back' }));
+    await waitFor(() => expect(orders.closeGoodsDue).toHaveBeenCalledWith('o1', 'returned', undefined));
+  });
+
+  it('bulk: what could not be changed is listed with its reason', async () => {
+    orders.bulkUpdateOrderStatus.mockResolvedValue({ updated: 1, skipped: [{ id: 'o2', orderNumber: 'ORD-1002', reason: 'Already delivered' }], waiting: [] });
+    render(<Orders />);
+    await screen.findByText('ORD-1001');
+    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByRole('button', { name: 'Update Status' }));
+    fireEvent.change(screen.getByLabelText('New Status'), { target: { value: 'cancelled' } });
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'out_of_stock' } });
+    save('Cancel these orders');
+    expect(await screen.findByText(/Already delivered/)).toBeInTheDocument();
+    expect(orders.bulkUpdateOrderStatus).toHaveBeenCalledWith(['o1', 'o2'], { status: 'cancelled', reasonCode: 'out_of_stock' });
   });
 
   it('bulk: two selected orders are updated together', async () => {
@@ -164,7 +256,7 @@ describe('status changes', () => {
     const dialog = screen.getByRole('dialog', { name: 'Update 2 Orders' });
     fireEvent.change(within(dialog).getByLabelText('New Status'), { target: { value: 'preparing' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update Status' }));
-    await waitFor(() => expect(orders.bulkUpdateOrderStatus).toHaveBeenCalledWith(['o1', 'o2'], 'preparing', ''));
+    await waitFor(() => expect(orders.bulkUpdateOrderStatus).toHaveBeenCalledWith(['o1', 'o2'], { status: 'preparing' }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('2 order(s) updated successfully'));
     expect(screen.queryByText('2 orders selected')).toBeNull();
   });
@@ -177,15 +269,18 @@ describe('status changes', () => {
     await waitFor(() => expect(printOrderSlips).toHaveBeenCalledWith([expect.objectContaining({ id: 'o1' }), expect.objectContaining({ id: 'o2' })]));
   });
 
-  it('Payment Received asks first; "no" sends nothing, "yes" marks it', async () => {
+  it('Payment Received says whose cash it is and asks why it never went out; closing sends nothing', async () => {
     orders.markPaymentReceived.mockResolvedValue({} as any);
     render(<Orders />);
     const r = await row('ORD-1001');
-    (window.confirm as jest.Mock).mockReturnValueOnce(false);
     fireEvent.click(within(r).getByRole('button', { name: /Payment Received/ }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('cash will be counted with you');
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Close' }).pop() as HTMLElement);
     expect(orders.markPaymentReceived).not.toHaveBeenCalled();
     fireEvent.click(within(r).getByRole('button', { name: /Payment Received/ }));
-    await waitFor(() => expect(orders.markPaymentReceived).toHaveBeenCalledWith('o1'));
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'picked_up_at_shop' } });
+    save('Yes, I have the cash');
+    await waitFor(() => expect(orders.markPaymentReceived).toHaveBeenCalledWith('o1', { reasonCode: 'picked_up_at_shop' }));
   });
 });
 

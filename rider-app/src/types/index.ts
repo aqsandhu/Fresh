@@ -355,7 +355,7 @@ export const PROBLEM_REASONS: readonly ProblemReason[] = [
 export type AuthStackParamList = {
   /** `notice`: a one-off message shown above the form (e.g. "Password changed"). */
   Login: { notice?: string } | undefined;
-  ForgotPassword: { phone?: string } | undefined;
+  ForgotPassword: { phone?: string; byCode?: boolean } | undefined;
 };
 
 export type MainTabParamList = {

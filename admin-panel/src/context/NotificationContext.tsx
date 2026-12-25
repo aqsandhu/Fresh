@@ -40,6 +40,7 @@ export interface AdminNotification {
     | 'rider:arrived'
     | 'rider:cash_hand_in'
     | 'rider:location_lost'
+    | 'rider:password_request'
     | 'reconciliation:alert'
     | 'job:failed';
   title: string;
@@ -405,6 +406,20 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['riders'] });
     };
 
+    // A rider forgot the password and asked the office from the sign-in screen.
+    const handleRiderPasswordRequest = (data: Record<string, unknown>) => {
+      const item = buildNotification(
+        'rider:password_request',
+        { ...data, link: '/admin/riders' },
+        'Rider needs a new password',
+        'A rider forgot the password'
+      );
+      pushNotification(item);
+      playNotificationSound();
+      toast(item.message, { duration: 12000 });
+      queryClient.invalidateQueries({ queryKey: ['riders'] });
+    };
+
     // Restaurant orders have no customer app account — the office calls them.
     const handleRiderArrived = (data: Record<string, unknown>) => {
       const item = buildNotification(
@@ -463,6 +478,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       onSocketEvent('rider:cash_hand_in', handleCashHandIn);
       onSocketEvent('rider:cash_hand_in_closed', refreshRiderCash);
       onSocketEvent('rider:location_lost', handleRiderLocationLost);
+      onSocketEvent('rider:password_request', handleRiderPasswordRequest);
       onSocketEvent('reconciliation:alert', handleReconciliationAlert);
       onSocketEvent('job:failed', handleJobFailed);
 
@@ -483,6 +499,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       offSocketEvent('ocp:shortage', handleOcpShortage);
       offSocketEvent('rider:task_failed', handleRiderTaskFailed);
       offSocketEvent('rider:sync_issue', handleRiderSyncIssue);
+      offSocketEvent('rider:password_request', handleRiderPasswordRequest);
       offSocketEvent('rider:arrived', handleRiderArrived);
       offSocketEvent('rider:cash_hand_in', handleCashHandIn);
       offSocketEvent('rider:cash_hand_in_closed', refreshRiderCash);

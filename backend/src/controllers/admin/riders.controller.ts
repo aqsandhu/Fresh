@@ -27,11 +27,13 @@ import {
   hasRiderTaskArrivedColumn,
   hasRiderUrgentChargeColumn,
 } from '../../config/riderSchema';
+import { hasOrderStatusHistory } from '../../config/controlsSchema';
 import { hasFeedbackTables } from '../../config/feedbackSchema';
 import { computeRiderStats } from '../../utils/riderStats';
 import { cashSqlFlags, fromPaisa, openCashLines, owedPaisa, rsText } from '../../utils/riderCash';
 import { resolveDutyStatus } from '../../utils/riderAvailability';
 import { revokeAllUserRefreshTokens } from '../../services/refreshToken.service';
+import { clearPinFailures, passwordLockKey } from '../../config/pinLockout';
 import { emitToUser, syncUserSockets } from '../../config/socket';
 
 const SALT_ROUNDS = 12;
@@ -81,6 +83,7 @@ const RIDER_LIST_COLUMNS = `
       ST_Y(r.current_location::geometry) as latitude,
       r.location_accuracy,
       r.location_updated_at,
+      (to_jsonb(r)->>'password_reset_requested_at')::timestamptz AS password_reset_requested_at, -- null before migration 81
       (r.location_updated_at IS NOT NULL
         AND r.location_updated_at > NOW() - INTERVAL '${ONLINE_WINDOW_MIN} minutes'
         AND r.status NOT IN ('offline', 'on_leave')) AS is_online,
@@ -349,6 +352,7 @@ export const updateRider = asyncHandler(async (req: Request, res: Response) => {
   }
 
   const avatarUrl = req.file?.url || undefined;
+  const canClearRequest = await hasOrderStatusHistory(); // same migration (81)
 
   try {
     await withTransaction(async (client) => {
@@ -383,6 +387,8 @@ export const updateRider = asyncHandler(async (req: Request, res: Response) => {
       if (cnic) { riderFields.push(`cnic = $${ri++}`); riderParams.push(formatCnic(String(cnic))); }
       if (vehicle_type) { riderFields.push(`vehicle_type = $${ri++}`); riderParams.push(vehicle_type); }
       if (vehicle_number) { riderFields.push(`vehicle_number = $${ri++}`); riderParams.push(String(vehicle_number).trim().toUpperCase()); }
+      // The office answered his request, if there was one.
+      if (password && canClearRequest) riderFields.push('password_reset_requested_at = NULL');
       setNullable('driving_license_number', driving_license_number);
       setNullable('emergency_contact_name', emergency_contact_name);
       setNullable(
@@ -409,6 +415,9 @@ export const updateRider = asyncHandler(async (req: Request, res: Response) => {
   // A new password or phone ends the rider's current sessions.
   if (password || phone) {
     await kickRider(id, 'Your login details were changed by the admin. Please sign in again.');
+    // Wrong guesses of the OLD password must not keep him out with the new one.
+    const now = await query('SELECT phone FROM users WHERE id = $1', [userId]);
+    if (now.rows[0]?.phone) await clearPinFailures(passwordLockKey('rider', now.rows[0].phone));
   }
 
   const updated = await query(

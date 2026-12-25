@@ -26,7 +26,7 @@ jest.mock('@/components/ui/GoogleMarkerMap', () => ({ GoogleMarkerMap: () => <di
 jest.mock('@/components/riders/RiderFormModal', () => ({ RiderFormModal: ({ isOpen, editing }: any) => (isOpen ? <div>rider form {editing?.fullName || 'new'}</div> : null) }));
 jest.mock('@/services/rider.service', () => ({
   riderService: {
-    getRiders: jest.fn(), deleteRider: jest.fn(), updateRiderStatus: jest.fn(), verifyRider: jest.fn(), getRiderLocation: jest.fn(),
+    getRiders: jest.fn(), updateRider: jest.fn(), deleteRider: jest.fn(), updateRiderStatus: jest.fn(), verifyRider: jest.fn(), getRiderLocation: jest.fn(),
     getRiderStats: jest.fn(), getRiderTasks: jest.fn(), getRiderFeedback: jest.fn(), setDeliveryCharges: jest.fn(),
   },
 }));
@@ -109,6 +109,33 @@ describe('rider list', () => {
     render(<Riders />);
     fireEvent.click(within(await card('Bilal Rider')).getByTitle('Edit'));
     expect(screen.getByText('rider form Bilal Rider')).toBeInTheDocument();
+  });
+
+  it('a rider can be given a new password; it is shown once to tell the rider', async () => {
+    svc.updateRider.mockResolvedValue({} as any);
+    svc.getRiders.mockResolvedValue([{ id: 'r1', fullName: 'Bilal', phone: '+923001234567', vehicleType: 'bike', status: 'offline', verificationStatus: 'verified', passwordResetRequestedAt: new Date().toISOString() }] as any);
+    render(<Riders />);
+    fireEvent.click(await screen.findByRole('button', { name: /Asked for a new password/ }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('make sure it is really the rider');
+    fireEvent.change(within(dialog).getByLabelText('New password'), { target: { value: 'short' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change password' }));
+    expect(dialog).toHaveTextContent('At least 8 characters');
+    expect(svc.updateRider).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make one for me' }));
+    const made = (within(dialog).getByLabelText('New password') as HTMLInputElement).value;
+    expect(made).toMatch(/^[a-z]{5}[2-9]{4}$/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change password' }));
+    expect(await within(dialog).findByText(made)).toBeInTheDocument();
+    expect(svc.updateRider).toHaveBeenCalledWith('r1', expect.any(FormData));
+    expect((svc.updateRider.mock.calls[0][1] as FormData).get('password')).toBe(made);
+  });
+
+  it('without riders.manage there is no password button', async () => {
+    mockUser.permissions = ['riders.view'];
+    render(<Riders />);
+    await waitFor(() => expect(svc.getRiders).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Change password' })).toBeNull();
   });
 
   it('a failed load says why', async () => {
